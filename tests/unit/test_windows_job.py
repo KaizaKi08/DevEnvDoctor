@@ -353,11 +353,12 @@ def test_repeated_close_after_confirmation_is_idempotent():
     os.name != "nt" or os.environ.get("DEVENV_DOCTOR_RUN_WINDOWS_JOB_INTEGRATION") != "1",
     reason="Explicit Windows Job integration opt-in is not enabled",
 )
-def test_explicit_windows_job_smoke():
-    owner = WindowsJob()
+def test_explicit_windows_job_smoke(native_scan_resources):
+    owner = native_scan_resources.new_job()
     try:
         owner.start(
-            (sys.executable, "-c", "import time; time.sleep(0.1)"), remaining_timeout_ms=1000
+            (sys.executable, "-I", "-S", "-B", "-c", "import time; time.sleep(0.1)"),
+            remaining_timeout_ms=1000,
         )
         assert owner.snapshot.association_verified
         owner.authorize_resume()
@@ -366,5 +367,57 @@ def test_explicit_windows_job_smoke():
         owner.close()
         assert owner.snapshot.cleanup is CleanupObservation.CONFIRMED
     finally:
-        if owner.snapshot.cleanup is not CleanupObservation.CONFIRMED and owner.snapshot.job_handle:
-            owner.terminate()
+        native_scan_resources.cleanup()
+
+
+@pytest.mark.skipif(
+    os.name != "nt" or os.environ.get("DEVENV_DOCTOR_RUN_WINDOWS_JOB_INTEGRATION") != "1",
+    reason="Explicit Windows Job integration opt-in is not enabled",
+)
+def test_explicit_windows_job_termination_reaps_owned_process(native_scan_resources):
+    owner = native_scan_resources.new_job()
+    try:
+        owner.start(
+            (sys.executable, "-I", "-S", "-B", "-c", "import time; time.sleep(30)"),
+            remaining_timeout_ms=1000,
+        )
+        owner.authorize_resume()
+        assert owner.terminate()
+        observed = owner.wait(5000)
+        assert observed.state is CreationState.PROCESS_EXITED and observed.exit_code != 0
+        assert owner.observe_job_empty().job_active_processes == 0
+        owner.close()
+        assert owner.snapshot.cleanup is CleanupObservation.CONFIRMED
+    finally:
+        native_scan_resources.cleanup()
+
+
+@pytest.mark.skipif(
+    os.name != "nt" or os.environ.get("DEVENV_DOCTOR_RUN_WINDOWS_JOB_INTEGRATION") != "1",
+    reason="Explicit Windows Job integration opt-in is not enabled",
+)
+def test_explicit_windows_job_reaps_descendant_after_direct_process_exit(native_scan_resources):
+    from dev_env_doctor.core.windows_job import quiesce_job
+
+    owner = native_scan_resources.new_job()
+    # Only fixed Python sleep work; no tools, network, configuration or files.
+    script = (
+        "import os,subprocess,sys; "
+        "env={k:os.environ[k] for k in ('SystemRoot','WINDIR','TEMP','TMP','PATH') "
+        "if k in os.environ}; "
+        "subprocess.Popen([sys.executable,'-I','-S','-B','-c','import time; time.sleep(30)'],"
+        "env=env,close_fds=True)"
+    )
+    try:
+        owner.start((sys.executable, "-I", "-S", "-B", "-c", script), remaining_timeout_ms=1000)
+        owner.authorize_resume()
+        assert owner.wait(5000).exit_code == 0
+        assert owner.snapshot.process_exit_confirmed
+        assert owner.observe_job_empty().job_active_processes >= 1
+        outcome = quiesce_job(owner)
+        assert outcome.confirmed and outcome.termination_requested
+        assert owner.snapshot.job_active_processes == 0
+        owner.close()
+        assert owner.snapshot.cleanup is CleanupObservation.CONFIRMED
+    finally:
+        native_scan_resources.cleanup()

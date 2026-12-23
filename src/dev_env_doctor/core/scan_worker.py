@@ -5,7 +5,7 @@ from enum import StrEnum
 
 from dev_env_doctor.core.scan_ipc import FramedTransport
 from dev_env_doctor.core.scan_protocol import PATH_SNAPSHOT_KIND, ProtocolSession, encode_message
-from dev_env_doctor.core.windows_job import CleanupObservation, JobSnapshot
+from dev_env_doctor.core.windows_job import CleanupObservation, JobSnapshot, quiesce_job
 
 
 class WorkerState(StrEnum):
@@ -87,11 +87,15 @@ class WorkerSession:
             raise
         self._state = WorkerState.WAITING_READY
 
-    def wait_ready(self) -> None:
+    def wait_ready(self, *, timeout_ms: int | None = None) -> None:
         if self._state is not WorkerState.WAITING_READY:
             raise ValueError("Worker is not waiting for READY.")
         try:
-            frame = self._transport.receive()
+            frame = (
+                self._transport.receive()
+                if timeout_ms is None
+                else self._transport.receive(timeout_ms=timeout_ms)
+            )
             self._session.accept_frame(frame, sender="child")
         except Exception:
             self._state = WorkerState.FAILED
@@ -204,6 +208,9 @@ class WorkerSession:
         return self._job.observe_job_empty()
 
     def close(self) -> None:
+        if not quiesce_job(self._job).confirmed:
+            self._state = WorkerState.FAILED
+            return
         first_base: BaseException | None = None
         first_error: Exception | None = None
         transport_state = None
@@ -237,12 +244,10 @@ class WorkerSession:
         self._state = WorkerState.CLOSED
 
     def _cleanup_best_effort(self) -> None:
-        """Try both owned resources without replacing an active exception."""
+        """Reap the Job before IPC without replacing an active exception."""
         try:
-            self._transport.close()
+            self.close()
         except BaseException:
             pass
-        try:
-            self._job.close()
-        except BaseException:
-            pass
+        finally:
+            self._state = WorkerState.FAILED

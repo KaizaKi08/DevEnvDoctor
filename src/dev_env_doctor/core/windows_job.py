@@ -1,5 +1,6 @@
 """Explicit Job Object ownership and suspended-process lifecycle."""
 
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -69,6 +70,95 @@ class JobSnapshot:
     process_handle: int | None
     thread_handle: int | None
     job_handle: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class JobQuiescence:
+    confirmed: bool
+    termination_requested: bool = False
+
+
+def quiesce_job(job: object, *, clock=None) -> JobQuiescence:
+    """Record uncertainty on the real owner as well as returning it to callers."""
+    outcome = _observe_job_quiescence(job, clock=clock)
+    if not outcome.confirmed and isinstance(job, WindowsJob):
+        job.mark_cleanup_unconfirmed()
+    return outcome
+
+
+def _observe_job_quiescence(job: object, *, clock=None) -> JobQuiescence:
+    """Boundedly reap an owned Job before any potentially blocking pipe close.
+
+    A termination request is not exit evidence. A direct process exit is not
+    Job-empty evidence. Keep handles on every uncertain observation.
+    """
+    clock = time if clock is None else clock
+    requested = False
+    try:
+        snapshot = job.snapshot
+        if not isinstance(snapshot, JobSnapshot):
+            return JobQuiescence(False)
+        no_handles = all(
+            handle is None
+            for handle in (snapshot.process_handle, snapshot.thread_handle, snapshot.job_handle)
+        )
+        child_never_created = (
+            snapshot.creation
+            in {
+                CreationState.NOT_STARTED,
+                CreationState.CREATING,
+                CreationState.JOB_CREATED,
+            }
+            and not snapshot.resume_authorized
+            and snapshot.process_handle is None
+            and snapshot.thread_handle is None
+        )
+        if no_handles and snapshot.cleanup is CleanupObservation.CONFIRMED:
+            return JobQuiescence(
+                child_never_created
+                and snapshot.job_active_processes in (None, 0)
+                or snapshot.process_exit_confirmed
+                and type(snapshot.exit_code) is int
+                and type(snapshot.job_active_processes) is int
+                and snapshot.job_active_processes == 0
+            )
+        if snapshot.process_handle is not None and not snapshot.process_exit_confirmed:
+            job.wait(0)
+            if not job.snapshot.process_exit_confirmed:
+                requested = True
+                if job.terminate() is not True:
+                    return JobQuiescence(False, requested)
+                job.wait(1000)
+        snapshot = job.snapshot
+        if not child_never_created and (
+            not snapshot.process_exit_confirmed or type(snapshot.exit_code) is not int
+        ):
+            return JobQuiescence(False, requested)
+        if snapshot.job_handle is not None:
+            snapshot = job.observe_job_empty()
+            if type(snapshot.job_active_processes) is not int or snapshot.job_active_processes < 0:
+                return JobQuiescence(False, requested)
+            if snapshot.job_active_processes != 0:
+                requested = True
+                if job.terminate() is not True:
+                    return JobQuiescence(False, requested)
+                deadline = clock.monotonic() + 1
+                while True:
+                    active = job.observe_job_empty().job_active_processes
+                    if type(active) is not int or active < 0:
+                        return JobQuiescence(False, requested)
+                    if active == 0:
+                        break
+                    if clock.monotonic() >= deadline:
+                        return JobQuiescence(False, requested)
+                    clock.sleep(0.01)
+        elif not child_never_created and (
+            type(snapshot.job_active_processes) is not int or snapshot.job_active_processes != 0
+        ):
+            return JobQuiescence(False, requested)
+        return JobQuiescence(True, requested)
+    except BaseException:
+        return JobQuiescence(False, requested)
 
 
 class WindowsJob:
@@ -239,6 +329,11 @@ class WindowsJob:
             self._state = JobState.UNCONFIRMED
             self._cleanup = CleanupObservation.UNCONFIRMED
         return result
+
+    def mark_cleanup_unconfirmed(self) -> None:
+        """Retain all remaining handles and explicitly record missing exit proof."""
+        self._state = JobState.UNCONFIRMED
+        self._cleanup = CleanupObservation.UNCONFIRMED
 
     def close(self) -> JobSnapshot:
         """Close owned handles only after exit and Job-empty evidence."""

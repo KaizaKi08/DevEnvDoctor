@@ -181,6 +181,16 @@ def make_factory(**kwargs):
     return factory
 
 
+def test_cleanup_base_exception_keeps_owner_without_retry():
+    interruption = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt) as error:
+        run_supervised_scan(10, coordinator_factory=make_factory(close_error=interruption))
+    coordinator = FakeCoordinator.instances[-1]
+    assert error.value is interruption
+    assert error.value.cleanup_owner is coordinator
+    assert coordinator.close_calls == 1
+
+
 @pytest.fixture(autouse=True)
 def clear_instances(monkeypatch):
     FakeCoordinator.instances.clear()
@@ -308,6 +318,28 @@ def test_expired_deadline_returns_specific_timeout_code(monkeypatch):
 
     assert raised.value.code == "SCAN_TIMED_OUT"
     assert str(raised.value) == "The supervised scan reached its deadline."
+
+
+@pytest.mark.parametrize("unconfirmed", [False, True])
+def test_elapsed_transport_timeout_uses_final_supervisor_reason(unconfirmed):
+    from dev_env_doctor.core.scan_ipc import IpcTimeoutError
+
+    final = decision(
+        state=ScanLifecycleState.STOP_UNCONFIRMED if unconfirmed else ScanLifecycleState.TIMED_OUT,
+        stop_reason=StopReason.DEADLINE_EXCEEDED,
+        cleanup_status=CleanupStatus.UNCONFIRMED if unconfirmed else CleanupStatus.CONFIRMED,
+        unconfirmed=unconfirmed,
+    )
+    with pytest.raises(SupervisedScanError) as raised:
+        run_supervised_scan(
+            10,
+            coordinator_factory=make_factory(
+                failure="receive_worker_message",
+                failure_error=IpcTimeoutError("IPC read timed out."),
+                close_decision=final,
+            ),
+        )
+    assert raised.value.code == ("CLEANUP_UNCONFIRMED" if unconfirmed else "SCAN_TIMED_OUT")
 
 
 def test_expired_deadline_with_unconfirmed_cleanup_prefers_cleanup_code(monkeypatch):

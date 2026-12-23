@@ -1,4 +1,5 @@
 import struct
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -6,6 +7,66 @@ import pytest
 
 from dev_env_doctor.core import scan_ipc
 from dev_env_doctor.core.scan_ipc import FramedTransport, IpcError, IpcState, PipeEndpoint
+
+
+@pytest.mark.parametrize("error_type", [OSError, KeyboardInterrupt])
+@pytest.mark.parametrize("stage", ["first_pipe", "second_pipe", "inheritance"])
+def test_pipe_creation_failure_closes_every_previously_allocated_fd(monkeypatch, error_type, stage):
+    error = error_type("synthetic allocation failure")
+    sequences = {
+        "first_pipe": [error],
+        "second_pipe": [(10, 11), error],
+        "inheritance": [(10, 11), (12, 13)],
+    }
+    close = Mock()
+    local_os = SimpleNamespace(
+        name="nt",
+        pipe=Mock(side_effect=sequences[stage]),
+        close=close,
+        set_handle_inheritable=Mock(side_effect=error if stage == "inheritance" else None),
+    )
+    monkeypatch.setattr(scan_ipc, "os", local_os)
+    monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(get_osfhandle=lambda fd: fd))
+    with pytest.raises(error_type) as observed:
+        scan_ipc.PipePair.create()
+    assert observed.value is error
+    expected = (
+        [] if stage == "first_pipe" else [10, 11] if stage == "second_pipe" else [10, 11, 12, 13]
+    )
+    assert [call.args[0] for call in close.call_args_list] == expected
+
+
+@pytest.mark.parametrize("error_type", [OSError, KeyboardInterrupt])
+@pytest.mark.parametrize("stage", ["second_pipe", "inheritance"])
+@pytest.mark.parametrize("close_error", [OSError, KeyboardInterrupt])
+def test_partial_pipe_creation_retains_uncertain_owner_without_reclosing(
+    monkeypatch, error_type, stage, close_error
+):
+    error = error_type("synthetic allocation failure")
+
+    def close(fd):
+        if fd == 10:
+            raise close_error("synthetic close failure")
+
+    closed = Mock(side_effect=close)
+    local_os = SimpleNamespace(
+        name="nt",
+        pipe=Mock(
+            side_effect=[(10, 11), error] if stage == "second_pipe" else [(10, 11), (12, 13)]
+        ),
+        close=closed,
+        set_handle_inheritable=Mock(side_effect=error if stage == "inheritance" else None),
+    )
+    monkeypatch.setattr(scan_ipc, "os", local_os)
+    monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(get_osfhandle=lambda fd: fd))
+    with pytest.raises(error_type) as raised:
+        scan_ipc.PipePair.create()
+    assert raised.value is error
+    owner = getattr(raised.value, "pipe_allocation", None)
+    assert owner is not None
+    assert owner.close() is False
+    assert closed.call_count == (2 if stage == "second_pipe" else 4)
+    assert repr(owner) == "<PartialPipeAllocation>"
 
 
 class Endpoint:
@@ -52,12 +113,13 @@ def test_partial_write_and_read_are_completed_with_bounded_calls():
     assert received == frame()
 
 
-def test_receive_uses_explicit_timeout_budget_for_each_read():
+def test_receive_shares_explicit_timeout_budget_across_partial_reads():
     endpoint = Endpoint(frame(), read_limit=1)
     received = FramedTransport(endpoint).receive(timeout_ms=5000)
     assert received == frame()
     assert endpoint.timeout_calls
-    assert set(endpoint.timeout_calls) == {5000}
+    assert all(0 < timeout <= 5000 for timeout in endpoint.timeout_calls)
+    assert endpoint.timeout_calls == sorted(endpoint.timeout_calls, reverse=True)
 
 
 @pytest.mark.parametrize("data", [b"", b"\x00", b"\x00\x00\x00", b"\x00\x00\x00\xff{}"])

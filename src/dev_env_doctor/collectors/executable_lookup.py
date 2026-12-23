@@ -20,6 +20,7 @@ from dev_env_doctor.collectors.environment import (
     _lstat,
 )
 from dev_env_doctor.collectors.known_folders import program_files_folders
+from dev_env_doctor.collectors.windows_permissions import current_user_can_modify
 
 _BASENAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _EXECUTABLE_SUFFIXES = (".exe", ".cmd", ".bat")
@@ -91,11 +92,8 @@ def _path_is_within(path: str, root: str) -> bool:
 
 
 def _current_user_can_write(path: str) -> bool | None:
-    """Return effective write access; uncertainty is never treated as safe."""
-    try:
-        return bool(os.access(path, os.W_OK))
-    except (OSError, TypeError, ValueError):
-        return None
+    """Check mutation rights with the effective Windows token, never os.access."""
+    return current_user_can_modify(path)
 
 
 def _directories_are_not_user_writable(path: str, root: str) -> bool:

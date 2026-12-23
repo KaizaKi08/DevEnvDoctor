@@ -13,6 +13,7 @@ from dev_env_doctor.collectors.executable_lookup import (
     find_local_executable,
     is_trusted_executable,
 )
+from dev_env_doctor.collectors.execution_guard import prepare_launch, verify_launch
 from dev_env_doctor.core.models import ProcessCleanupStatus
 from dev_env_doctor.core.process_environment import (
     PROBE_UNICODE_NAME,
@@ -331,8 +332,9 @@ def probe_python_environment(executable: str) -> ToolReceipt:
     try:
         if not is_trusted_executable(executable):
             return ToolReceipt()
+        launch = prepare_launch(executable)
         environment = build_tool_environment(executable, include_probe_marker=True)
-        if not is_trusted_executable(executable):
+        if not is_trusted_executable(executable) or not verify_launch(launch):
             return ToolReceipt()
     except Exception:
         return ToolReceipt()
@@ -344,6 +346,7 @@ def probe_python_environment(executable: str) -> ToolReceipt:
             shell=False,
             bufsize=0,
             env=environment,
+            cwd=launch.cwd,
         )
     except Exception:
         return ToolReceipt(started="FAIL")
@@ -452,8 +455,9 @@ def probe_tool(tool: str, *, path_snapshot: str | None = None) -> CommandProbeRe
             message="Executable was found; version was not verified.",
         )
     try:
+        launch = prepare_launch(executable)
         probe_environment = build_tool_environment(executable)
-    except EnvironmentConstructionError:
+    except (EnvironmentConstructionError, OSError):
         return CommandProbeResult(
             tool=tool,
             status=ProbeStatus.FOUND_UNVERIFIED,
@@ -473,7 +477,7 @@ def probe_tool(tool: str, *, path_snapshot: str | None = None) -> CommandProbeRe
             trusted = is_trusted_executable(executable)
         except Exception:
             trusted = False
-        if not trusted:
+        if not trusted or not verify_launch(launch):
             trust_failed = True
         else:
             process = subprocess.Popen(
@@ -483,6 +487,7 @@ def probe_tool(tool: str, *, path_snapshot: str | None = None) -> CommandProbeRe
                 shell=False,
                 bufsize=0,
                 env=probe_environment,
+                cwd=launch.cwd,
             )
             _start_output_readers(process, captured, threads)
             try:

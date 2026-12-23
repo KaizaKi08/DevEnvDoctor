@@ -7,7 +7,7 @@ import pytest
 
 from dev_env_doctor.core import scan_worker_entry
 from dev_env_doctor.core.models import DiagnosticResult, ScanMetadata, ScanReport, Severity
-from dev_env_doctor.core.scan_ipc import FramedTransport, IpcState, PipePair
+from dev_env_doctor.core.scan_ipc import FramedTransport, IpcState
 from dev_env_doctor.core.scan_protocol import decode_frame, encode_message
 from dev_env_doctor.core.scan_worker import WorkerSession, WorkerState
 from dev_env_doctor.core.windows_job import (
@@ -15,7 +15,6 @@ from dev_env_doctor.core.windows_job import (
     CreationState,
     JobSnapshot,
     JobState,
-    WindowsJob,
 )
 from dev_env_doctor.core.worker_task import WorkerTaskMode
 
@@ -542,12 +541,13 @@ def test_worker_close_attempts_both_resources_when_both_raise_regular_errors():
     os.name != "nt" or os.environ.get("DEVENV_DOCTOR_RUN_WINDOWS_JOB_INTEGRATION") != "1",
     reason="Explicit Windows IPC integration opt-in is not enabled",
 )
-def test_windows_ipc_end_to_end():
+def test_windows_ipc_end_to_end(native_scan_resources):
     session_id = "c" * 32
-    pair = PipePair.create()
+    pair = native_scan_resources.new_pair()
+    job = native_scan_resources.new_job()
     worker = WorkerSession(
-        job=WindowsJob(),
-        transport=FramedTransport(pair.parent),
+        job=job,
+        transport=FramedTransport(pair.parent, timeout_ms=10000),
         child_handles=pair.child_handles,
         close_child_copies=pair.close_child_copies,
         session_id=session_id,
@@ -564,16 +564,21 @@ def test_windows_ipc_end_to_end():
                 str(pair.child_handles[0]),
                 "--write-handle",
                 str(pair.child_handles[1]),
+                "--mode",
+                WorkerTaskMode.FULL_SCAN.value,
             ),
             remaining_timeout_ms=2000,
         )
         worker.wait_ready()
-        worker.send_start(10**6)
-        worker.send_stop("window_close")
-        worker.receive_stop_observed()
-        assert worker._job.wait(3000).exit_code == 0
-        worker._job.observe_job_empty()
+        from dev_env_doctor.core.scan_control import ScanDeadline
+
+        worker.send_start(ScanDeadline(30).expires_at)
+        candidate = worker.receive_child_message(timeout_ms=20000)
+        assert candidate["type"] == "RESULT_CANDIDATE"
+        assert candidate["payload"]["report"]["diagnostics"]
+        assert worker.wait_process(5000).exit_code == 0
+        assert worker.observe_job_empty().job_active_processes == 0
         worker.close()
         assert worker.state is WorkerState.CLOSED
     finally:
-        pair.parent.close()
+        native_scan_resources.cleanup()

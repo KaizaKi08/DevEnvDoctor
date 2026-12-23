@@ -1,6 +1,7 @@
 import io
 import subprocess
 import threading
+from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
@@ -14,6 +15,10 @@ from dev_env_doctor.core import models
 def trusted_executable_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep existing probe tests focused on process handling."""
     monkeypatch.setattr(commands, "is_trusted_executable", lambda _path: True)
+    monkeypatch.setattr(
+        commands, "prepare_launch", lambda path: SimpleNamespace(cwd=r"C:\Windows\System32")
+    )
+    monkeypatch.setattr(commands, "verify_launch", lambda snapshot: True)
     monkeypatch.setattr(
         commands,
         "build_tool_environment",

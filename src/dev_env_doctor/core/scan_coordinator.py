@@ -5,8 +5,10 @@ the parent resources and forwards only frames that the real WorkerSession has
 successfully sent or received to the existing ScanSupervisor.
 """
 
+import math
 import ntpath
 import sys
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -14,8 +16,16 @@ from enum import StrEnum
 from dev_env_doctor.collectors.environment import _lexical_directory, _local_directory_state
 from dev_env_doctor.collectors.executable_lookup import _candidate_is_regular_file
 from dev_env_doctor.core.process_environment import build_worker_environment
+from dev_env_doctor.core.scan_cancellation import ScanCancellation, ScanCancelled
 from dev_env_doctor.core.scan_control import ScanDeadline, StopReason
-from dev_env_doctor.core.scan_ipc import FramedTransport, IpcError, IpcState, PipePair
+from dev_env_doctor.core.scan_ipc import (
+    FramedTransport,
+    IpcError,
+    IpcState,
+    IpcTimeoutError,
+    PartialPipeAllocation,
+    PipePair,
+)
 from dev_env_doctor.core.scan_protocol import ProtocolError
 from dev_env_doctor.core.scan_supervisor import (
     EvidenceStatus,
@@ -29,6 +39,7 @@ from dev_env_doctor.core.windows_job import (
     JobSnapshot,
     WaitObservation,
     WindowsJob,
+    quiesce_job,
 )
 from dev_env_doctor.core.worker_task import WorkerTaskMode
 
@@ -173,6 +184,7 @@ class _ObservingTransport:
 @dataclass(frozen=True, slots=True)
 class _OwnedResources:
     pair: PipePair | None = None
+    partial_pipe: PartialPipeAllocation | None = None
     job: WindowsJob | None = None
     transport: FramedTransport | None = None
     observed_transport: _ObservingTransport | None = None
@@ -214,6 +226,20 @@ class ScanCoordinator:
         self._diagnostic_failure_category: DiagnosticFailureCategory | None = None
         self._worker_exit_reason: DiagnosticWorkerExitReason | None = None
         self._require_path_snapshot = False
+        self._cancellation: ScanCancellation | None = None
+
+    def bind_cancellation(self, cancellation: ScanCancellation) -> None:
+        if self._state is not CoordinatorState.IDLE:
+            raise CoordinationError()
+        self._cancellation = cancellation
+
+    def _cancel_requested(self) -> None:
+        if self._cancellation is not None:
+            self._cancellation.check()
+
+    def _record_cancellation(self) -> None:
+        if self._cancellation is not None and self._cancellation.reason is not None:
+            self.request_stop(self._cancellation.reason)
 
     @property
     def state(self) -> CoordinatorState:
@@ -410,6 +436,8 @@ class ScanCoordinator:
             self._owned = replace(self._owned, job=job)
             self._transport_start_attempted = True
             transport = self._transport_factory(pair.parent)
+            if self._cancellation is not None:
+                transport.bind_cancellation(self._cancellation)
             observed = _ObservingTransport(transport)
             self._owned = replace(self._owned, transport=transport, observed_transport=observed)
             worker = self._worker_factory(
@@ -447,7 +475,10 @@ class ScanCoordinator:
         except ProtocolError:
             self._fail_safely(protocol=True)
             raise
-        except BaseException:
+        except BaseException as error:
+            allocation = getattr(error, "pipe_allocation", None)
+            if isinstance(allocation, PartialPipeAllocation):
+                self._owned = replace(self._owned, partial_pipe=allocation)
             self._fail_safely()
             raise
 
@@ -458,12 +489,26 @@ class ScanCoordinator:
             raise CoordinationError()
         self._emit_diagnostic(DiagnosticStage.WAITING_READY)
         try:
-            worker.wait_ready()
+            self._cancel_requested()
+            # Frozen cold startup is not a one-second frame exchange. Keep one
+            # bounded wait, capped by the original scan deadline; no retries.
+            budget = min(
+                30000, max(0, math.ceil(self._supervisor.deadline.remaining_seconds() * 1000))
+            )
+            worker.wait_ready(timeout_ms=budget)
             decision = self._supervisor.observe_message(
                 self._session_id, observed.take_received(), sender="child"
             )
+        except ScanCancelled:
+            self._record_cancellation()
+            raise
         except ProtocolError:
             self._fail_safely(protocol=True)
+            raise
+        except IpcTimeoutError:
+            if self._supervisor.deadline.is_expired():
+                self._supervisor.tick(self._session_id)
+            self._fail_safely()
             raise
         except BaseException:
             self._fail_safely()
@@ -481,12 +526,16 @@ class ScanCoordinator:
             return self.decision
         self._emit_diagnostic(DiagnosticStage.SENDING_START)
         try:
+            self._cancel_requested()
             if self._require_path_snapshot != (path_snapshot is not None):
                 raise ProtocolError()
             worker.send_start(self._supervisor.deadline.expires_at, path_snapshot=path_snapshot)
             decision = self._supervisor.observe_message(
                 self._session_id, observed.take_sent(), sender="parent"
             )
+        except ScanCancelled:
+            self._record_cancellation()
+            raise
         except ProtocolError:
             self._fail_safely(protocol=True)
             raise
@@ -550,6 +599,7 @@ class ScanCoordinator:
             raise CoordinationError()
         self._emit_diagnostic(DiagnosticStage.RECEIVING_WORKER_MESSAGE)
         try:
+            self._cancel_requested()
             message = (
                 worker.receive_child_message()
                 if remaining_timeout_ms is None
@@ -563,6 +613,9 @@ class ScanCoordinator:
                 decision = self._supervisor.observe_report_validation(
                     self._session_id, accepted=True
                 )
+        except ScanCancelled:
+            self._record_cancellation()
+            raise
         except ProtocolError:
             self._diagnostic_failure_category = (
                 DiagnosticFailureCategory.WORKER_MESSAGE_PROTOCOL_ERROR
@@ -570,7 +623,11 @@ class ScanCoordinator:
             self._observe_process_after_receive_failure()
             self._fail_safely(protocol=True)
             raise
-        except IpcError:
+        except IpcError as error:
+            # Accept an actually elapsed scan deadline before cleanup observes
+            # a still-running Worker. Keep other I/O/protocol faults as faults.
+            if isinstance(error, IpcTimeoutError) and self._supervisor.deadline.is_expired():
+                self._supervisor.tick(self._session_id)
             self._diagnostic_failure_category = (
                 DiagnosticFailureCategory.WORKER_MESSAGE_TRANSPORT_ERROR
             )
@@ -594,7 +651,20 @@ class ScanCoordinator:
             raise CoordinationError()
         self._emit_diagnostic(DiagnosticStage.OBSERVING_PROCESS_EXIT)
         try:
-            observation = job.wait(timeout_ms)
+            if self._cancellation is None:
+                observation = job.wait(timeout_ms)
+            else:
+                end = time.monotonic() + timeout_ms / 1000
+                while True:
+                    self._cancel_requested()
+                    observation = job.wait(min(50, max(0, int((end - time.monotonic()) * 1000))))
+                    if observation.state.value == "process_exited" or observation.failed:
+                        break
+                    if time.monotonic() >= end:
+                        break
+        except ScanCancelled:
+            self._record_cancellation()
+            raise
         except BaseException:
             return self._record(worker_exited=EvidenceStatus.UNCONFIRMED, exit_code=None)
         if not isinstance(observation, WaitObservation):
@@ -648,6 +718,10 @@ class ScanCoordinator:
         transport = self._owned.observed_transport
         if transport is None:
             raise CoordinationError()
+        # Every public IPC closing path uses the same D2.2 Job owner/gate.
+        if not self._quiesce_owned_job():
+            self._state = CoordinatorState.FAILED
+            return self._record(parent_resources_closed=EvidenceStatus.UNCONFIRMED)
         self._emit_diagnostic(DiagnosticStage.CLOSING_IPC)
         try:
             state = transport.close()
@@ -664,25 +738,59 @@ class ScanCoordinator:
         )
 
     def close_resources(self) -> SupervisorDecision:
-        """Attempt final owned-resource closure without claiming success."""
+        """Reap the owned Job independently of STOP delivery, then close IPC."""
         self._emit_diagnostic(DiagnosticStage.FINALIZING)
-        worker = self._owned.worker
-        if worker is None:
-            self._cleanup_best_effort()
+        if self._state is CoordinatorState.IDLE:
             return self.decision
-        try:
-            worker.close()
-        except BaseException:
+        pair = self._owned.pair
+        children_confirmed = pair is None or self._child_copies_confirmed
+        if not children_confirmed and not self._child_copies_attempted:
+            try:
+                self._close_child_copies()
+            except BaseException:
+                pass
+            children_confirmed = self._child_copies_confirmed
+        if not self._quiesce_owned_job():
             self._state = CoordinatorState.FAILED
-        job = self._owned.job
-        snapshot = job.snapshot if job is not None else None
+            return self._record(parent_resources_closed=EvidenceStatus.UNCONFIRMED)
+        worker = self._owned.worker
         transport = self._owned.observed_transport
-        transport_state = transport.state if transport is not None else IpcState.UNCONFIRMED
-        ipc_confirmed = transport_state is IpcState.CLOSED
-        job_confirmed = (
+        job = self._owned.job
+        partial = self._owned.partial_pipe
+        partial_confirmed = partial is None or partial.close()
+        ipc_confirmed = pair is None and transport is None and partial_confirmed
+        if worker is not None:
+            try:
+                worker.close()
+            except BaseException:
+                self._state = CoordinatorState.FAILED
+        else:
+            # The pair is already ours even if a later factory never returned.
+            try:
+                if transport is not None:
+                    transport.close()
+                elif pair is not None:
+                    ipc_confirmed = pair.parent.close() is True
+            except BaseException:
+                ipc_confirmed = False
+            if job is not None:
+                try:
+                    job.close()
+                except BaseException:
+                    self._state = CoordinatorState.FAILED
+        if transport is not None:
+            ipc_confirmed = transport.state is IpcState.CLOSED
+        snapshot = job.snapshot if job is not None else None
+        job_confirmed = job is None or (
             isinstance(snapshot, JobSnapshot) and snapshot.cleanup is CleanupObservation.CONFIRMED
         )
-        parent_confirmed = self._child_copies_confirmed and ipc_confirmed and job_confirmed
+        parent_confirmed = (
+            children_confirmed and ipc_confirmed and job_confirmed and partial_confirmed
+        )
+        if parent_confirmed and self._cancellation is not None:
+            reason = self._cancellation.seal()
+            if reason is not None:
+                self.request_stop(reason)
         decision = self._record(
             ipc_closed=EvidenceStatus.CONFIRMED if ipc_confirmed else EvidenceStatus.UNCONFIRMED,
             threads_finished=EvidenceStatus.CONFIRMED
@@ -692,35 +800,66 @@ class ScanCoordinator:
                 EvidenceStatus.CONFIRMED if parent_confirmed else EvidenceStatus.UNCONFIRMED
             ),
         )
-        if (
-            worker.state is WorkerState.CLOSED
-            and self._resources.parent_resources_closed is EvidenceStatus.CONFIRMED
-        ):
-            self._state = CoordinatorState.CLOSED
-        else:
-            self._state = CoordinatorState.FAILED
+        self._state = (
+            CoordinatorState.CLOSED
+            if parent_confirmed and (worker is None or worker.state is WorkerState.CLOSED)
+            else CoordinatorState.FAILED
+        )
         return decision
 
-    def _cleanup_best_effort(self) -> None:
-        worker = self._owned.worker
-        if worker is not None:
-            try:
-                worker.close()
-            except BaseException:
-                pass
-            return
-        transport = self._owned.observed_transport
-        if transport is not None:
-            try:
-                transport.close()
-            except BaseException:
-                pass
+    def _quiesce_owned_job(self) -> bool:
         job = self._owned.job
-        if job is not None:
+        if job is None:
+            self._record(
+                creation_finished=EvidenceStatus.CONFIRMED,
+                worker_absent=True,
+                job_observed=EvidenceStatus.CONFIRMED,
+                job_active_processes=0,
+            )
+            return True
+        outcome = quiesce_job(job, clock=time)
+        if outcome.termination_requested:
+            # Killing a descendant after a candidate cannot become scan success.
+            self._fail()
+        if not outcome.confirmed:
+            return False
+        snapshot = job.snapshot
+        if snapshot.process_exit_confirmed:
+            if (
+                self._resources.worker_exited is EvidenceStatus.CONFIRMED
+                and self._resources.exit_code != snapshot.exit_code
+            ):
+                return False
+            self._record(
+                worker_exited=EvidenceStatus.CONFIRMED,
+                exit_code=snapshot.exit_code,
+                job_observed=EvidenceStatus.CONFIRMED,
+                job_active_processes=0,
+            )
+        elif self.decision.facts.worker_started is not EvidenceStatus.CONFIRMED:
+            self._record(
+                creation_finished=EvidenceStatus.CONFIRMED,
+                worker_absent=True,
+                job_observed=EvidenceStatus.CONFIRMED,
+                job_active_processes=0,
+            )
+        else:
+            return False
+        return True
+
+    def _cleanup_best_effort(self) -> None:
+        failed = self._state is CoordinatorState.FAILED
+        try:
+            self.close_resources()
+        except BaseException:
+            self._state = CoordinatorState.FAILED
             try:
-                job.close()
+                self._record(parent_resources_closed=EvidenceStatus.UNCONFIRMED)
             except BaseException:
                 pass
+        finally:
+            if failed:
+                self._state = CoordinatorState.FAILED
 
     def _fail_safely(self, *, protocol: bool = False) -> None:
         try:

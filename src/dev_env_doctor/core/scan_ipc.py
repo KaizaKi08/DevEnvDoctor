@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from dev_env_doctor.core.scan_cancellation import ScanCancellation, ScanCancelled
 from dev_env_doctor.core.scan_protocol import MAX_FRAME_BYTES
 
 
@@ -21,6 +22,10 @@ class IpcError(RuntimeError):
 
     def __init__(self, message: str = "IPC frame was invalid.") -> None:
         super().__init__(message)
+
+
+class IpcTimeoutError(IpcError):
+    """A bounded transport operation timed out, rather than an arbitrary I/O fault."""
 
 
 class IpcState(StrEnum):
@@ -61,6 +66,9 @@ class FramedTransport:
         self._state = IpcState.OPEN
         self._cleanup_unconfirmed = False
 
+    def bind_cancellation(self, cancellation: ScanCancellation) -> None:
+        self._endpoint.bind_cancellation(cancellation)
+
     @property
     def state(self) -> IpcState:
         return self._state
@@ -75,15 +83,21 @@ class FramedTransport:
             self._state = IpcState.FAILED
             raise IpcError()
         offset = 0
+        deadline = time.monotonic() + self._timeout_ms / 1000
         try:
             while offset < len(frame):
-                written = self._endpoint.write(frame[offset:], self._timeout_ms)
+                remaining = self._remaining_timeout_ms(deadline)
+                if remaining <= 0:
+                    raise TimeoutError()
+                written = self._endpoint.write(frame[offset:], remaining)
                 if type(written) is not int or written <= 0 or written > len(frame) - offset:
                     raise IpcError()
                 offset += written
+        except ScanCancelled:
+            raise
         except TimeoutError:
             self._state = IpcState.FAILED
-            raise IpcError("IPC write timed out.") from None
+            raise IpcTimeoutError("IPC write timed out.") from None
         except IpcError:
             self._state = IpcState.FAILED
             raise
@@ -96,14 +110,16 @@ class FramedTransport:
         timeout = self._timeout_ms if timeout_ms is None else self._validate_timeout(timeout_ms)
         deadline = time.monotonic() + timeout / 1000
         try:
-            prefix = self._read_exact(4, self._remaining_timeout_ms(deadline))
+            prefix = self._read_exact(4, deadline)
             size = int.from_bytes(prefix, "big")
             if not 1 <= size <= MAX_FRAME_BYTES - 4:
                 raise IpcError()
-            return prefix + self._read_exact(size, self._remaining_timeout_ms(deadline))
+            return prefix + self._read_exact(size, deadline)
+        except ScanCancelled:
+            raise
         except TimeoutError:
             self._state = IpcState.FAILED
-            raise IpcError("IPC read timed out.") from None
+            raise IpcTimeoutError("IPC read timed out.") from None
         except IpcError:
             self._state = IpcState.FAILED
             raise
@@ -121,10 +137,13 @@ class FramedTransport:
         remaining = deadline - time.monotonic()
         return max(0, math.ceil(remaining * 1000))
 
-    def _read_exact(self, size: int, timeout_ms: int) -> bytes:
+    def _read_exact(self, size: int, deadline: float) -> bytes:
         chunks = bytearray()
         while len(chunks) < size:
-            chunk = self._endpoint.read(size - len(chunks), timeout_ms)
+            remaining = self._remaining_timeout_ms(deadline)
+            if remaining <= 0:
+                raise TimeoutError()
+            chunk = self._endpoint.read(size - len(chunks), remaining)
             if type(chunk) is not bytes:
                 raise IpcError()
             if not chunk:
@@ -185,6 +204,10 @@ class PipeEndpoint:
         )
 
     def _call(self, operation, timeout_ms: int):
+        deadline = time.monotonic() + timeout_ms / 1000
+        cancellation = getattr(self, "_cancellation", None)
+        if cancellation is not None:
+            cancellation.check()
         with self._lock:
             if self._closed:
                 raise IpcError("IPC endpoint is closed.")
@@ -212,13 +235,22 @@ class PipeEndpoint:
                 record.start_uncertain = True
                 raise
             record.start_returned = True
-        try:
-            ok, value = result.get(timeout=timeout_ms / 1000)
-        except queue.Empty:
-            raise TimeoutError() from None
+        while True:
+            if cancellation is not None:
+                cancellation.check()
+            remaining = max(0, deadline - time.monotonic())
+            try:
+                ok, value = result.get(timeout=min(0.05, remaining) if cancellation else remaining)
+                break
+            except queue.Empty:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError() from None
         if ok:
             return value
         raise value
+
+    def bind_cancellation(self, cancellation: ScanCancellation) -> None:
+        self._cancellation = cancellation
 
     def read(self, size: int, timeout_ms: int) -> bytes:
         return self._call(lambda: os.read(self._read_fd, size), timeout_ms)
@@ -284,6 +316,32 @@ class PipeEndpoint:
         return self._cleanup_confirmed
 
 
+@dataclass(slots=True, repr=False)
+class PartialPipeAllocation:
+    """Private ownership during construction; unknown fd closes are never retried."""
+
+    states: dict[int, _HandleState] = field(default_factory=dict)
+
+    def __repr__(self) -> str:
+        return "<PartialPipeAllocation>"
+
+    def register(self, descriptors: tuple[int, int]) -> tuple[int, int]:
+        self.states.update(dict.fromkeys(descriptors, _HandleState.OPEN))
+        return descriptors
+
+    def close(self) -> bool:
+        for fd, state in self.states.items():
+            if state is not _HandleState.OPEN:
+                continue
+            try:
+                os.close(fd)
+            except BaseException:
+                self.states[fd] = _HandleState.CLOSE_UNKNOWN
+            else:
+                self.states[fd] = _HandleState.CLOSED_CONFIRMED
+        return all(state is _HandleState.CLOSED_CONFIRMED for state in self.states.values())
+
+
 @dataclass(slots=True)
 class PipePair:
     """Parent endpoint and explicitly inherited child handles."""
@@ -302,23 +360,23 @@ class PipePair:
             raise IpcError("Windows pipe endpoints are unavailable on this platform.")
         import msvcrt
 
-        parent_to_child_read, parent_to_child_write = os.pipe()
-        child_to_parent_read, child_to_parent_write = os.pipe()
-        parent_fds = (child_to_parent_read, parent_to_child_write)
-        child_fds = (parent_to_child_read, child_to_parent_write)
+        allocation = PartialPipeAllocation()
         try:
+            parent_to_child_read, parent_to_child_write = allocation.register(os.pipe())
+            child_to_parent_read, child_to_parent_write = allocation.register(os.pipe())
+            parent_fds = (child_to_parent_read, parent_to_child_write)
+            child_fds = (parent_to_child_read, child_to_parent_write)
             for fd in parent_fds:
                 os.set_handle_inheritable(msvcrt.get_osfhandle(fd), False)
             handles = tuple(msvcrt.get_osfhandle(fd) for fd in child_fds)
             for fd in child_fds:
                 os.set_handle_inheritable(msvcrt.get_osfhandle(fd), True)
             return cls(PipeEndpoint(*parent_fds), handles, child_fds)
-        except BaseException:
-            for fd in (*parent_fds, *child_fds):
-                try:
-                    os.close(fd)
-                except OSError:
-                    pass
+        except BaseException as error:
+            if not allocation.close():
+                # Retain ownership on the original failure, including interrupts.
+                # No handles/paths are added to its message or public protocol.
+                error.pipe_allocation = allocation
             raise
 
     def close_child_copies(self) -> bool:

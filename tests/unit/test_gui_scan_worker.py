@@ -109,7 +109,7 @@ def test_worker_forwards_safe_diagnostic_events_in_order(monkeypatch):
         ),
     ]
 
-    def service(*, timeout_seconds, diagnostic_observer):
+    def service(*, timeout_seconds, diagnostic_observer, cancellation):
         assert timeout_seconds == 300
         for event in events:
             diagnostic_observer(event)
@@ -133,7 +133,7 @@ def test_worker_forwards_safe_diagnostic_events_in_order(monkeypatch):
 def test_worker_observer_failure_does_not_change_scan_result(monkeypatch):
     report = ScanReport()
 
-    def service(*, timeout_seconds, diagnostic_observer):
+    def service(*, timeout_seconds, diagnostic_observer, cancellation):
         assert timeout_seconds == 300
         diagnostic_observer(
             DiagnosticEvent(
@@ -154,3 +154,23 @@ def test_worker_observer_failure_does_not_change_scan_result(monkeypatch):
 
     assert succeeded.count() == 1
     assert failed.count() == 0
+
+
+def test_worker_base_exception_is_cleanup_unknown_not_thread_success(monkeypatch):
+    owner = object()
+    error = KeyboardInterrupt()
+    error.cleanup_owner = owner
+    monkeypatch.setattr(
+        scan_worker_module.supervised_scan, "run_supervised_scan", Mock(side_effect=error)
+    )
+    worker = ScanWorker()
+    succeeded, failed, finished = (
+        QSignalSpy(worker.succeeded),
+        QSignalSpy(worker.failed),
+        QSignalSpy(worker.finished),
+    )
+    worker.run()
+    assert succeeded.count() == 0
+    assert failed.at(0)[0] == "CLEANUP_UNCONFIRMED"
+    assert worker.cleanup_owner is owner
+    assert finished.count() == 1

@@ -103,6 +103,10 @@ _OK = b"ENV_RECEIPT_V1 MARKER=PASS SENSITIVE=PASS\n"
 
 @pytest.fixture
 def receipt_process(monkeypatch):
+    monkeypatch.setattr(
+        commands, "prepare_launch", lambda path: SimpleNamespace(cwd=r"C:\Windows\System32")
+    )
+    monkeypatch.setattr(commands, "verify_launch", lambda snapshot: True)
     process = Mock()
     process.stdout = BytesIO(_OK)
     process.stderr = BytesIO()

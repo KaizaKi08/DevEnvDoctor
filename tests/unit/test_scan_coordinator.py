@@ -16,7 +16,7 @@ from dev_env_doctor.core.scan_coordinator import (
     DiagnosticStage,
     ScanCoordinator,
 )
-from dev_env_doctor.core.scan_ipc import IpcError, IpcState
+from dev_env_doctor.core.scan_ipc import FramedTransport, IpcError, IpcState
 from dev_env_doctor.core.scan_protocol import ProtocolError, decode_frame, encode_message
 from dev_env_doctor.core.scan_supervisor import EvidenceStatus
 from dev_env_doctor.core.windows_job import (
@@ -189,6 +189,58 @@ def start_ready():
     coordinator.start(("fixed-worker",), remaining_timeout_ms=500)
     decision = coordinator.wait_ready()
     return coordinator, clock, pipe, transport, job, decision
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_transport_timeout_preserves_real_scan_deadline_before_cleanup(expired):
+    job = FakeJob(wait_observation=WaitObservation(CreationState.ASSOCIATED, timed_out=True))
+    coordinator, clock, _, transport, _ = make_coordinator(job=job)
+    coordinator.start(("fixed-worker",), remaining_timeout_ms=10000)
+    coordinator.wait_ready()
+    coordinator.send_start()
+
+    class TimedOutEndpoint:
+        def read(self, size, timeout_ms):
+            clock.value = 111.0 if expired else 101.0
+            raise TimeoutError()
+
+    def receive(timeout_ms=None):
+        return FramedTransport(TimedOutEndpoint()).receive(timeout_ms=1000)
+
+    transport.receive = receive
+    with pytest.raises(IpcError):
+        coordinator.receive_worker_message(remaining_timeout_ms=1000)
+    reason = coordinator.decision.lifecycle.stop_reason
+    assert reason is (StopReason.DEADLINE_EXCEEDED if expired else StopReason.FAILURE)
+    coordinator.request_stop(StopReason.USER_REQUEST)
+    assert coordinator.decision.lifecycle.stop_reason is reason
+    assert coordinator.decision.facts.resources.job_active_processes == 0
+
+
+def test_non_timeout_transport_failure_at_expired_deadline_remains_failure():
+    job = FakeJob(wait_observation=WaitObservation(CreationState.ASSOCIATED, timed_out=True))
+    coordinator, clock, _, transport, _ = make_coordinator(job=job)
+    coordinator.start(("fixed-worker",), remaining_timeout_ms=10000)
+    coordinator.wait_ready()
+    coordinator.send_start()
+
+    def receive(timeout_ms=None):
+        clock.value = 111.0
+        raise IpcError("IPC read failed.")
+
+    transport.receive = receive
+    with pytest.raises(IpcError):
+        coordinator.receive_worker_message()
+    assert coordinator.decision.lifecycle.stop_reason is StopReason.FAILURE
+
+
+@pytest.mark.parametrize("elapsed, expected", [(0, 10000), (9.5, 500)])
+def test_ready_wait_uses_remaining_scan_budget_instead_of_transport_default(elapsed, expected):
+    coordinator, clock, _, transport, _ = make_coordinator()
+    coordinator.start(("fixed-worker",), remaining_timeout_ms=10000)
+    clock.value += elapsed
+    coordinator.wait_ready()
+    assert transport.receive_timeouts == [expected]
 
 
 def test_start_order_and_resource_ownership(monkeypatch):
@@ -550,11 +602,11 @@ def test_receive_failure_uses_fixed_safe_category(error, expected):
     original_receive = transport.receive
     receive_count = 0
 
-    def receive():
+    def receive(timeout_ms=None):
         nonlocal receive_count
         receive_count += 1
         if receive_count == 1:
-            return original_receive()
+            return original_receive(timeout_ms=timeout_ms)
         raise error
 
     transport.receive = receive
@@ -588,11 +640,11 @@ def test_receive_failure_keeps_nonblocking_worker_exit_evidence():
     original_receive = transport.receive
     receive_count = 0
 
-    def receive():
+    def receive(timeout_ms=None):
         nonlocal receive_count
         receive_count += 1
         if receive_count == 1:
-            return original_receive()
+            return original_receive(timeout_ms=timeout_ms)
         raise IpcError()
 
     transport.receive = receive
@@ -617,11 +669,11 @@ def test_diagnostic_observer_failure_does_not_replace_receive_error():
     original_receive = transport.receive
     receive_count = 0
 
-    def receive():
+    def receive(timeout_ms=None):
         nonlocal receive_count
         receive_count += 1
         if receive_count == 1:
-            return original_receive()
+            return original_receive(timeout_ms=timeout_ms)
         raise RuntimeError("private receive failure")
 
     transport.receive = receive
@@ -853,6 +905,129 @@ def test_parent_resource_cleanup_failure_is_unconfirmed():
     decision = coordinator.close_resources()
 
     assert decision.facts.resources.parent_resources_closed is EvidenceStatus.UNCONFIRMED
+
+
+class ActiveCleanupJob(FakeJob):
+    """A live owned process, with no actual OS resources."""
+
+    def __init__(self, failure=None):
+        super().__init__(
+            snapshot=replace(
+                confirmed_snapshot(),
+                state=JobState.RUNNING,
+                creation=CreationState.PROCESS_SUSPENDED,
+                cleanup=CleanupObservation.PENDING,
+                process_exit_confirmed=False,
+                exit_code=None,
+                job_active_processes=None,
+                process_handle=21,
+                thread_handle=22,
+                job_handle=11,
+            )
+        )
+        self.failure = failure
+        self.terminated = False
+
+    def terminate(self):
+        self.calls.append(("terminate",))
+        if self.failure == "terminate_error":
+            raise OSError("synthetic")
+        if self.failure == "terminate_false":
+            return False
+        self.terminated = True
+        return True
+
+    def wait(self, timeout_ms):
+        self.calls.append(("wait", timeout_ms))
+        if self.terminated and self.failure == "wait_error":
+            raise OSError("synthetic")
+        if self.terminated and self.failure != "wait_timeout":
+            self._snapshot = replace(
+                self._snapshot,
+                process_exit_confirmed=True,
+                exit_code=1,
+                creation=CreationState.PROCESS_EXITED,
+            )
+            return WaitObservation(CreationState.PROCESS_EXITED, 1)
+        return WaitObservation(CreationState.PROCESS_SUSPENDED, timed_out=True)
+
+    def observe_job_empty(self):
+        self.calls.append(("job_empty",))
+        if self.failure == "job_query":
+            raise OSError("synthetic")
+        self._snapshot = replace(
+            self._snapshot, job_active_processes=1 if self.failure == "descendants" else 0
+        )
+        return self._snapshot
+
+    def close(self):
+        assert self._snapshot.process_exit_confirmed and self._snapshot.job_active_processes == 0
+        self.calls.append(("close",))
+        self._snapshot = replace(
+            self._snapshot,
+            state=JobState.CLOSED,
+            cleanup=CleanupObservation.CONFIRMED,
+            process_handle=None,
+            thread_handle=None,
+            job_handle=None,
+        )
+        return self._snapshot
+
+
+def test_ready_failure_reaps_owned_job_before_closing_blocked_ipc():
+    job = ActiveCleanupJob()
+    transport = FakeTransport()
+    closed = transport.close
+
+    def close():
+        assert job.terminated and job.snapshot.process_exit_confirmed
+        assert job.snapshot.job_active_processes == 0
+        return closed()
+
+    transport.close = close
+    coordinator, _, _, _, _ = make_coordinator(job=job, transport=transport)
+    coordinator.start(("fixed-worker",), remaining_timeout_ms=500)
+    with pytest.raises(RuntimeError, match="no frame"):
+        coordinator.wait_ready()
+    assert job.snapshot.cleanup is CleanupObservation.CONFIRMED
+    assert transport.closed and not coordinator.decision.result_available
+    assert job.calls.index(("terminate",)) < job.calls.index(("close",))
+    assert coordinator.decision.facts.resources.worker_exited is EvidenceStatus.CONFIRMED
+    assert coordinator.decision.facts.resources.job_active_processes == 0
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "terminate_false",
+        "terminate_error",
+        "wait_timeout",
+        "wait_error",
+        "job_query",
+        "descendants",
+    ],
+)
+def test_unconfirmed_job_stop_never_closes_blocked_ipc_or_allows_success(failure, monkeypatch):
+    from types import SimpleNamespace
+
+    times = iter([0, 2])
+    monkeypatch.setattr(
+        coordinator_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: next(times), sleep=lambda _seconds: None),
+    )
+    job = ActiveCleanupJob(failure)
+    transport = FakeTransport()
+    coordinator, _, _, _, _ = make_coordinator(job=job, transport=transport)
+    coordinator.start(("fixed-worker",), remaining_timeout_ms=500)
+    with pytest.raises(RuntimeError, match="no frame"):
+        coordinator.wait_ready()
+    assert not transport.closed
+    assert ("close",) not in job.calls
+    assert not coordinator.decision.result_available
+    assert (
+        coordinator.decision.facts.resources.parent_resources_closed is EvidenceStatus.UNCONFIRMED
+    )
 
 
 def test_diagnostic_observer_records_real_coordinator_stages_without_affecting_flow():

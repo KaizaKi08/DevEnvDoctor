@@ -298,7 +298,8 @@ def test_trusted_executable_requires_approved_non_writable_root(
     monkeypatch.setattr(lookup, "_trusted_roots", lambda: (r"C:\Program Files",))
     monkeypatch.setattr(lookup, "_local_directory_state", Mock(return_value=True))
     monkeypatch.setattr(lookup, "_candidate_is_regular_file", Mock(return_value=True))
-    monkeypatch.setattr(lookup.os, "access", Mock(return_value=False))
+    monkeypatch.setattr(lookup, "current_user_can_modify", Mock(return_value=False))
+    monkeypatch.setattr(lookup.os, "access", Mock(side_effect=AssertionError("not an ACL check")))
 
     assert lookup.is_trusted_executable(path) is True
 
@@ -310,8 +311,8 @@ def test_trusted_executable_rejects_user_writable_or_unapproved_paths(
     monkeypatch.setattr(lookup, "_trusted_roots", lambda: (r"C:\Program Files",))
     monkeypatch.setattr(lookup, "_local_directory_state", Mock(return_value=True))
     monkeypatch.setattr(lookup, "_candidate_is_regular_file", Mock(return_value=True))
-    access = Mock(side_effect=lambda path, _mode: path.endswith(r"\Git\cmd"))
-    monkeypatch.setattr(lookup.os, "access", access)
+    access = Mock(side_effect=lambda path: path.endswith(r"\Git\cmd"))
+    monkeypatch.setattr(lookup, "current_user_can_modify", access)
 
     assert lookup.is_trusted_executable(r"C:\Program Files\Git\cmd\git.exe") is False
     assert lookup.is_trusted_executable(r"D:\Tools\git.exe") is False
@@ -324,12 +325,12 @@ def test_trusted_executable_rejects_acl_or_metadata_uncertainty(
     monkeypatch.setattr(lookup, "_trusted_roots", lambda: (r"C:\Program Files",))
     monkeypatch.setattr(lookup, "_local_directory_state", Mock(return_value=True))
     monkeypatch.setattr(lookup, "_candidate_is_regular_file", Mock(return_value=True))
-    monkeypatch.setattr(lookup.os, "access", Mock(side_effect=OSError("ACL detail")))
+    monkeypatch.setattr(lookup, "current_user_can_modify", Mock(return_value=None))
 
     assert lookup.is_trusted_executable(r"C:\Program Files\Git\cmd\git.exe") is False
 
     monkeypatch.setattr(lookup, "_candidate_is_regular_file", Mock(return_value=False))
-    monkeypatch.setattr(lookup.os, "access", Mock(return_value=False))
+    monkeypatch.setattr(lookup, "current_user_can_modify", Mock(return_value=False))
     assert lookup.is_trusted_executable(r"C:\Program Files\Git\cmd\git.exe") is False
 
     monkeypatch.setattr(lookup, "_candidate_is_regular_file", Mock(return_value=True))

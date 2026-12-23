@@ -4,6 +4,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from dev_env_doctor.core import supervised_scan
 from dev_env_doctor.core.models import ScanReport
+from dev_env_doctor.core.scan_cancellation import ScanCancellation
 from dev_env_doctor.core.scan_control import ScanLifecycleState
 from dev_env_doctor.core.scan_coordinator import (
     CoordinatorState,
@@ -25,6 +26,7 @@ _SAFE_ERROR_CODES = frozenset(
         "REPORT_INVALID",
         "SCAN_TIMED_OUT",
         "CLEANUP_UNCONFIRMED",
+        "SCAN_CANCELLED",
     }
 )
 _SAFE_COORDINATOR_STATES = frozenset(state.value for state in CoordinatorState)
@@ -84,8 +86,10 @@ class ScanWorker(QObject):
     finished = Signal()
     diagnostic_event = Signal(object)
 
-    def __init__(self) -> None:
+    def __init__(self, cancellation: ScanCancellation | None = None) -> None:
         super().__init__()
+        self.cancellation = cancellation if cancellation is not None else ScanCancellation()
+        self.cleanup_owner: object | None = None
         self._diagnostic_events: list[DiagnosticEvent] = []
 
     @property
@@ -112,11 +116,18 @@ class ScanWorker(QObject):
             report: ScanReport = supervised_scan.run_supervised_scan(
                 timeout_seconds=GUI_SCAN_TIMEOUT_SECONDS,
                 diagnostic_observer=observe,
+                cancellation=self.cancellation,
             )
         except supervised_scan.SupervisedScanError as error:
+            self.cleanup_owner = error.cleanup_owner
             self.failed.emit(error.code)
         except Exception:
             self.failed.emit("SCAN_FAILED")
+        except BaseException as error:
+            # No cleanup receipt reached this boundary; thread completion alone
+            # must never reopen scanning/closing. Keep any uncertain owner alive.
+            self.cleanup_owner = getattr(error, "cleanup_owner", None)
+            self.failed.emit("CLEANUP_UNCONFIRMED")
         else:
             self.succeeded.emit(report)
         finally:

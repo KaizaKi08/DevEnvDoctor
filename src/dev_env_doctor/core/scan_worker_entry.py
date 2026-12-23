@@ -3,6 +3,7 @@
 import argparse
 from enum import IntEnum
 
+from dev_env_doctor.collectors.execution_guard import initialize_worker_dll_search
 from dev_env_doctor.core import runner
 from dev_env_doctor.core.environment_probe import run_probe
 from dev_env_doctor.core.models import DiagnosticResult, ScanReport
@@ -166,6 +167,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=[mode.value for mode in WorkerTaskMode], required=True)
     parser.add_argument("--require-path-snapshot", action="store_true")
     args = parser.parse_args(argv)
+    # Once, in the independent process, before pipe helper threads or probes.
+    # Failure leaves discovery available; every external launch remains denied.
+    initialize_worker_dll_search()
     return run_worker(
         args.session,
         args.read_handle,

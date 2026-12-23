@@ -194,7 +194,15 @@ def local_tools(monkeypatch):
     )
 
 
-def test_full_scan_discovers_fixed_tools_using_snapshot_with_separate_environments(local_tools):
+def test_full_scan_discovers_fixed_tools_using_snapshot_with_separate_environments(
+    local_tools, monkeypatch
+):
+    # This synthetic discovery/IPC test has no native handles. Launch identity
+    # and DLL gating are exercised independently in test_execution_guard.py.
+    monkeypatch.setattr(
+        commands, "prepare_launch", lambda path: SimpleNamespace(cwd=r"C:\Windows\System32")
+    )
+    monkeypatch.setattr(commands, "verify_launch", lambda snapshot: True)
     folder = r"C:\Program Files\合成 Tools"
     files = [ntpath.join(folder, name) for name in ("python.exe", "git.exe", "node.exe", "npm.cmd")]
     local_tools.files.update(map(ntpath.normcase, files))
@@ -234,6 +242,7 @@ def test_full_scan_discovers_fixed_tools_using_snapshot_with_separate_environmen
         [path, "--version"] for path in files[:3]
     ]
     for launched in local_tools.popen.call_args_list:
+        assert launched.kwargs["cwd"] == r"C:\Windows\System32"
         assert launched.kwargs["shell"] is False
         assert launched.kwargs["env"] == WORKER_ENV | {"PATH": folder + ";" + WORKER_ENV["PATH"]}
     assert local_tools.env == before

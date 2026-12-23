@@ -11,6 +11,7 @@ from PySide6.QtCore import QEventLoop, QSize, Qt, QThread, QTimer
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QPushButton
 
+from dev_env_doctor import __version__
 from dev_env_doctor.collectors.config_files import CodexConfigState
 from dev_env_doctor.core.models import DiagnosticResult, ScanReport, Severity
 from dev_env_doctor.core.rules.config_rules import codex_config_diagnostic
@@ -46,7 +47,7 @@ def qapp() -> QApplication:
 def test_main_window_has_expected_title_size_and_scan_controls(qapp: QApplication) -> None:
     window = MainWindow()
     try:
-        assert window.windowTitle() == "DevEnv Doctor"
+        assert window.windowTitle() == f"DevEnv Doctor {__version__}"
         assert window.size() == QSize(1000, 680)
         assert window.findChild(QLabel, "productTitleLabel").text() == "DevEnv Doctor"
         assert window.findChild(QLabel, "statusLabel").text() == "尚未开始扫描"
@@ -57,6 +58,19 @@ def test_main_window_has_expected_title_size_and_scan_controls(qapp: QApplicatio
         footer = window.findChild(QLabel, "privacyFooterLabel").text()
         assert "离线优先" in footer
         assert "隐私优先" in footer
+    finally:
+        window.close()
+
+
+def test_confirmed_timeout_has_fixed_gui_message_and_keeps_exports_closed(qapp):
+    window = MainWindow()
+    try:
+        window._on_scan_failed("SCAN_TIMED_OUT")
+        assert window._status_label.text() == "扫描超时"
+        assert window._technical_error_code == "SCAN_TIMED_OUT"
+        assert not window.export_json_button.isEnabled()
+        assert not window.export_html_button.isEnabled()
+        assert window._cleanup_unconfirmed is False
     finally:
         window.close()
 
@@ -295,6 +309,143 @@ def test_window_creation_does_not_start_scan(
         window.close()
 
 
+@pytest.mark.parametrize("closing,unknown", [(False, False), (True, False), (True, True)])
+def test_cancel_and_close_are_async_idempotent_and_cleanup_gated(
+    qapp, monkeypatch, closing, unknown
+):
+    started, release = threading.Event(), threading.Event()
+    observed = []
+    owner = object()
+
+    def service(*, timeout_seconds, diagnostic_observer, cancellation):
+        observed.append(cancellation)
+        started.set()
+        assert release.wait(3)
+        assert cancellation.reason is not None
+        error = SupervisedScanError("CLEANUP_UNCONFIRMED" if unknown else "SCAN_CANCELLED")
+        error.cleanup_owner = owner if unknown else None
+        raise error
+
+    monkeypatch.setattr(scan_worker_module.supervised_scan, "run_supervised_scan", service)
+    window = MainWindow()
+    window.show()
+    try:
+        window.scan_button.click()
+        thread = window._scan_thread
+        finished = _thread_finished_spy(thread)
+        assert started.wait(1)
+        timer_fired = []
+        QTimer.singleShot(0, lambda: timer_fired.append(True))
+        if closing:
+            window.close()
+            window.close()
+        else:
+            window.cancel_button.click()
+            window._cancel_scan()
+        qapp.processEvents()
+        assert timer_fired and thread.isRunning() and window.isVisible()
+        assert len(observed) == 1
+        _wait_for_thread_finished(thread, finished, release)
+        qapp.processEvents()
+        assert window._scan_thread is None
+        assert not window.export_json_button.isEnabled()
+        assert not window.export_html_button.isEnabled()
+        if unknown:
+            assert window.isVisible()
+            assert window._cleanup_owner is owner
+            assert not window.scan_button.isEnabled()
+            window.close()
+            assert window.isVisible()
+        elif closing:
+            assert not window.isVisible()
+        else:
+            assert window.scan_button.isEnabled()
+            assert window._status_label.text() == "扫描已取消"
+    finally:
+        release.set()
+        if window._scan_thread is not None:
+            _wait_for_thread_finished(window._scan_thread, finished, release)
+        window.hide()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+def test_thread_completion_without_outcome_does_not_prove_cleanup(qapp):
+    window = MainWindow()
+    try:
+        window._on_scan_thread_finished()
+        assert window._cleanup_unconfirmed
+        assert not window.scan_button.isEnabled()
+        assert not window.export_json_button.isEnabled()
+        assert not window.export_html_button.isEnabled()
+    finally:
+        window.deleteLater()
+        qapp.processEvents()
+
+
+@pytest.mark.parametrize("error_type", [OSError, KeyboardInterrupt])
+def test_partial_pipe_creation_close_failure_reaches_gui_unknown_gate(
+    qapp, monkeypatch, error_type
+):
+    import sys
+    from types import SimpleNamespace
+
+    from dev_env_doctor.core import scan_ipc, supervised_scan
+    from dev_env_doctor.core.scan_coordinator import ScanCoordinator
+
+    closed = []
+
+    def close(fd):
+        closed.append(fd)
+        if fd == 10:
+            raise OSError("synthetic close failure")
+
+    local_os = SimpleNamespace(
+        name="nt",
+        pipe=Mock(side_effect=[(10, 11), error_type("synthetic allocation")]),
+        close=close,
+    )
+    monkeypatch.setattr(scan_ipc, "os", local_os)
+    monkeypatch.setitem(sys.modules, "msvcrt", SimpleNamespace(get_osfhandle=lambda fd: fd))
+    made = []
+    job_factory = Mock(side_effect=AssertionError("No Job before pipe creation returns"))
+
+    def factory(session, deadline):
+        coordinator = ScanCoordinator(session, deadline, job_factory=job_factory)
+        made.append(coordinator)
+        return coordinator
+
+    real_run = supervised_scan.run_supervised_scan
+
+    def service(**kwargs):
+        return real_run(**kwargs, coordinator_factory=factory)
+
+    monkeypatch.setattr(scan_worker_module.supervised_scan, "run_supervised_scan", service)
+    window = MainWindow()
+    window.show()
+    try:
+        window.scan_button.click()
+        thread = window._scan_thread
+        spy = _thread_finished_spy(thread)
+        _wait_for_thread_finished(thread, spy, threading.Event())
+        qapp.processEvents()
+        assert window._cleanup_unconfirmed
+        assert window._cleanup_owner is made[0]
+        assert not window.scan_button.isEnabled()
+        assert not window.export_json_button.isEnabled()
+        window.close()
+        assert window.isVisible()
+        assert (
+            made[0].close_resources().facts.resources.parent_resources_closed.value == "unconfirmed"
+        )
+        assert closed == [10, 11]  # Never retry an fd whose close result is unknown.
+        job_factory.assert_not_called()
+    finally:
+        window.hide()
+        window.deleteLater()
+        qapp.processEvents()
+
+
 def test_click_runs_scan_in_background_and_restores_ui_after_success(
     qapp: QApplication,
     monkeypatch: pytest.MonkeyPatch,
@@ -305,7 +456,7 @@ def test_click_runs_scan_in_background_and_restores_ui_after_success(
     worker_thread_ids: list[int] = []
     report = _report_with_diagnostics(3)
 
-    def blocked_scan(*, timeout_seconds: int, diagnostic_observer) -> ScanReport:
+    def blocked_scan(*, timeout_seconds: int, diagnostic_observer, cancellation) -> ScanReport:
         assert timeout_seconds == 300
         assert callable(diagnostic_observer)
         worker_thread_ids.append(threading.get_ident())
@@ -375,7 +526,7 @@ def test_scan_failure_shows_generic_message_and_restores_button(
     started = threading.Event()
     release = threading.Event()
 
-    def failing_scan(*, timeout_seconds: int, diagnostic_observer) -> ScanReport:
+    def failing_scan(*, timeout_seconds: int, diagnostic_observer, cancellation) -> ScanReport:
         assert timeout_seconds == 300
         assert callable(diagnostic_observer)
         started.set()
@@ -437,12 +588,14 @@ def test_specific_supervised_failures_clear_report_and_keep_exports_disabled(
         _wait_for_thread_finished(thread, finished, threading.Event())
         qapp.processEvents()
 
-        assert window.findChild(QLabel, "statusLabel").text() == "扫描失败"
+        assert window.findChild(QLabel, "statusLabel").text() == (
+            "扫描超时" if error_code == "SCAN_TIMED_OUT" else "扫描失败"
+        )
         assert window._current_report is None
         assert window.findChild(QListWidget, "diagnosticListWidget").count() == 0
         assert not window.findChild(QPushButton, "exportJsonButton").isEnabled()
         assert not window.findChild(QPushButton, "exportHtmlButton").isEnabled()
-        assert scan_button.isEnabled()
+        assert scan_button.isEnabled() is (error_code != "CLEANUP_UNCONFIRMED")
         assert error_code in window.findChild(QLabel, "technicalDiagnosticsLabel").text()
         run_scan_mock.assert_called_once()
         assert run_scan_mock.call_args.kwargs["timeout_seconds"] == 300
@@ -460,7 +613,7 @@ def test_close_is_deferred_while_scan_is_running_without_terminating_thread(
     started = threading.Event()
     release = threading.Event()
 
-    def blocked_scan(*, timeout_seconds: int, diagnostic_observer) -> ScanReport:
+    def blocked_scan(*, timeout_seconds: int, diagnostic_observer, cancellation) -> ScanReport:
         assert timeout_seconds == 300
         assert callable(diagnostic_observer)
         started.set()
@@ -479,7 +632,7 @@ def test_close_is_deferred_while_scan_is_running_without_terminating_thread(
 
         window.close()
         assert window.isVisible()
-        assert "扫描仍在运行" in window.findChild(QLabel, "statusDescriptionLabel").text()
+        assert "正在取消扫描" in window.findChild(QLabel, "statusDescriptionLabel").text()
         assert thread.isRunning()
 
         _wait_for_thread_finished(thread, finished, release)

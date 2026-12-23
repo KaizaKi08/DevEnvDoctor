@@ -3,7 +3,7 @@
 import socket
 from collections import Counter
 
-from PySide6.QtCore import Qt, QThread, Slot
+from PySide6.QtCore import Qt, QThread, QTimer, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -21,7 +21,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from dev_env_doctor import __version__
 from dev_env_doctor.core.models import DiagnosticResult, ScanReport, Severity
+from dev_env_doctor.core.scan_cancellation import ScanCancellation
+from dev_env_doctor.core.scan_control import StopReason
 from dev_env_doctor.core.scan_coordinator import DiagnosticEvent
 from dev_env_doctor.gui.scan_worker import ScanWorker, _safe_diagnostic_event
 from dev_env_doctor.privacy.redaction import redact_text
@@ -61,12 +64,16 @@ class MainWindow(QMainWindow):
         self._machine_names = (
             tuple(dict.fromkeys((hostname, hostname.partition(".")[0]))) if hostname else ()
         )
-        self.setWindowTitle("DevEnv Doctor")
+        self.setWindowTitle(f"DevEnv Doctor {__version__}")
         self.resize(1000, 680)
         self.setMinimumSize(760, 520)
         self._scan_thread: QThread | None = None
         self._scan_worker: ScanWorker | None = None
         self._scan_outcome_received = False
+        self._cancellation: ScanCancellation | None = None
+        self._close_pending = False
+        self._cleanup_unconfirmed = False
+        self._cleanup_owner: object | None = None
         self._current_report: ScanReport | None = None
         self._diagnostic_events: list[DiagnosticEvent] = []
         self._technical_report_available = False
@@ -210,6 +217,11 @@ class MainWindow(QMainWindow):
         self.scan_button.setObjectName("scanButton")
         self.scan_button.clicked.connect(self._start_scan)
         actions.addWidget(self.scan_button)
+        self.cancel_button = QPushButton("取消扫描", central_widget)
+        self.cancel_button.setObjectName("cancelButton")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.clicked.connect(self._cancel_scan)
+        actions.addWidget(self.cancel_button)
         self.export_json_button = QPushButton("导出 JSON", central_widget)
         self.export_json_button.setObjectName("exportJsonButton")
         self.export_json_button.setEnabled(False)
@@ -512,11 +524,12 @@ class MainWindow(QMainWindow):
     @Slot()
     def _start_scan(self) -> None:
         """Start one background scan in response to an explicit user action."""
-        if self._scan_thread is not None:
+        if self._scan_thread is not None or self._cleanup_unconfirmed:
             return
 
         thread = QThread(self)
-        worker = ScanWorker()
+        self._cancellation = ScanCancellation()
+        worker = ScanWorker(self._cancellation)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.diagnostic_event.connect(self._on_diagnostic_event)
@@ -535,12 +548,21 @@ class MainWindow(QMainWindow):
         self._diagnostic_count_label.setText("诊断总数：扫描中")
         self._diagnostic_statistics_label.setText("扫描完成后显示统计。")
         self.scan_button.setEnabled(False)
+        self.cancel_button.setEnabled(True)
         self._status_label.setText("正在扫描…")
         self._status_description_label.setText(
             "扫描在后台运行；此窗口不会显示原始命令输出或异常详情。"
         )
         self.statusBar().showMessage("正在扫描…")
         thread.start()
+
+    @Slot()
+    def _cancel_scan(self) -> None:
+        if self._cancellation is not None and self._scan_thread is not None:
+            accepted = self._cancellation.request()
+            self.cancel_button.setEnabled(False)
+            if accepted:
+                self._status_description_label.setText("正在取消，等待进程和资源清理确认。")
 
     @Slot(object)
     def _on_scan_succeeded(self, report: ScanReport) -> None:
@@ -567,6 +589,7 @@ class MainWindow(QMainWindow):
         self._scan_outcome_received = True
         self._technical_report_available = False
         self._technical_error_code = _error_code
+        self._cleanup_unconfirmed = _error_code == "CLEANUP_UNCONFIRMED"
         self._render_technical_diagnostics()
         self._clear_report("扫描失败，未能生成结果。")
         self._diagnostic_count_label.setText("诊断总数：—")
@@ -574,15 +597,30 @@ class MainWindow(QMainWindow):
         self._status_label.setText("扫描失败")
         self._status_description_label.setText("无法完成环境检查。原始异常详情不会显示在此窗口中。")
         self.statusBar().showMessage("扫描失败")
+        if _error_code == "SCAN_CANCELLED":
+            self._status_label.setText("扫描已取消")
+            self._status_description_label.setText("进程退出及资源清理已确认。")
+            self.statusBar().showMessage("扫描已取消")
+        elif _error_code == "SCAN_TIMED_OUT":
+            self._status_label.setText("扫描超时")
+            self._status_description_label.setText("扫描已达到时限，进程退出及资源清理已确认。")
+            self.statusBar().showMessage("扫描超时")
+        elif self._cleanup_unconfirmed:
+            self._status_description_label.setText("资源清理未能确认，已禁止再次扫描和自动关闭。")
 
     @Slot()
     def _on_scan_thread_finished(self) -> None:
         """Release worker references and restore the scan action after exit."""
         if not self._scan_outcome_received:
-            self._on_scan_failed()
+            self._on_scan_failed("CLEANUP_UNCONFIRMED")
+        if self._cleanup_unconfirmed and self._scan_worker is not None:
+            self._cleanup_owner = self._scan_worker.cleanup_owner
         self._scan_worker = None
         self._scan_thread = None
-        self.scan_button.setEnabled(True)
+        self.cancel_button.setEnabled(False)
+        self.scan_button.setEnabled(not self._cleanup_unconfirmed)
+        if self._close_pending and not self._cleanup_unconfirmed:
+            QTimer.singleShot(0, self.close)
 
     def _on_current_item_changed(
         self,
@@ -627,11 +665,16 @@ class MainWindow(QMainWindow):
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Keep the window alive while a non-cancellable scan is still running."""
-        if self._scan_thread is not None and self._scan_thread.isRunning():
-            self._status_description_label.setText(
-                "扫描仍在运行，窗口暂时保持打开；扫描完成后可再次关闭。"
-            )
+        """Request cancellation; close only after confirmed cleanup and thread exit."""
+        if self._cleanup_unconfirmed:
+            event.ignore()
+            return
+        if self._scan_thread is not None:
+            self._close_pending = True
+            if self._cancellation is not None:
+                self._cancellation.request(StopReason.WINDOW_CLOSE)
+            self.cancel_button.setEnabled(False)
+            self._status_description_label.setText("正在取消扫描；确认进程和资源清理后将关闭窗口。")
             self.statusBar().showMessage("扫描仍在运行")
             event.ignore()
             return

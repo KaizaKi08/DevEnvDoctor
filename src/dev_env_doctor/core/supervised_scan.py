@@ -2,11 +2,14 @@
 
 import math
 import os
+import sys
 import uuid
 from collections.abc import Callable
 from copy import deepcopy
 
+from dev_env_doctor.core.diagnostic_path import scan_path_snapshot
 from dev_env_doctor.core.models import ScanReport
+from dev_env_doctor.core.scan_cancellation import ScanCancellation, ScanCancelled
 from dev_env_doctor.core.scan_control import (
     CleanupStatus,
     ScanDeadline,
@@ -18,6 +21,7 @@ from dev_env_doctor.core.scan_coordinator import (
     DiagnosticStage,
     ScanCoordinator,
 )
+from dev_env_doctor.core.scan_ipc import IpcTimeoutError
 from dev_env_doctor.core.scan_protocol import validate_path_snapshot
 from dev_env_doctor.reports.json_report import JSON_SCHEMA_VERSION
 
@@ -36,12 +40,14 @@ class SupervisedScanError(RuntimeError):
         "REPORT_INVALID": "The supervised scan returned an invalid report.",
         "SCAN_TIMED_OUT": "The supervised scan reached its deadline.",
         "CLEANUP_UNCONFIRMED": "The supervised scan cleanup could not be confirmed.",
+        "SCAN_CANCELLED": "The scan was cancelled and its cleanup was confirmed.",
     }
 
     def __init__(self, code: str) -> None:
         if code not in self._MESSAGES:
             code = "SCAN_FAILED"
         self.code = code
+        self.cleanup_owner: object | None = None
         super().__init__(self._MESSAGES[code])
 
 
@@ -88,6 +94,12 @@ def _decision_error_code(decision: object) -> str:
         return "CLEANUP_UNCONFIRMED"
     if getattr(lifecycle, "stop_reason", None) is StopReason.DEADLINE_EXCEEDED:
         return "SCAN_TIMED_OUT"
+    if (
+        getattr(lifecycle, "stop_reason", None)
+        in {StopReason.USER_REQUEST, StopReason.WINDOW_CLOSE}
+        and getattr(lifecycle, "cleanup_status", None) is CleanupStatus.CONFIRMED
+    ):
+        return "SCAN_CANCELLED"
     return "SCAN_NOT_SUCCESSFUL"
 
 
@@ -157,6 +169,7 @@ def run_supervised_scan(
     *,
     coordinator_factory: Callable[[str, ScanDeadline], ScanCoordinator] = ScanCoordinator,
     diagnostic_observer: Callable[[DiagnosticEvent], None] | None = None,
+    cancellation: ScanCancellation | None = None,
 ) -> ScanReport:
     """Run one scan through the coordinator and return only formal success."""
     try:
@@ -178,12 +191,20 @@ def run_supervised_scan(
             ),
         )
         try:
-            path_snapshot = validate_path_snapshot(os.environ.get("PATH", ""))
+            path_snapshot = (
+                scan_path_snapshot()
+                if getattr(sys, "frozen", False)
+                else validate_path_snapshot(os.environ.get("PATH", ""))
+            )
         except Exception:
             pass
         if path_snapshot is None:
             raise SupervisedScanError("SCAN_FAILED")
+        if cancellation is not None:
+            cancellation.check()
         coordinator = coordinator_factory(session_id, deadline)
+        if cancellation is not None:
+            coordinator.bind_cancellation(cancellation)
         set_observer = getattr(coordinator, "set_diagnostic_observer", None)
         if callable(set_observer):
             try:
@@ -248,11 +269,47 @@ def run_supervised_scan(
             ),
         )
         return _report_from_verified_payload(coordinator.result_report)
+    except ScanCancelled:
+        assert cancellation is not None
+        cancellation_code = "SCAN_CANCELLED"  # No coordinator/resources for pre-cancel.
+        if coordinator is not None:
+            coordinator.request_stop(cancellation.reason)
+            cleanup_decision = _cleanup_after_failure(coordinator)
+            if (
+                cleanup_decision is None
+                or getattr(getattr(cleanup_decision, "lifecycle", None), "cleanup_status", None)
+                is not CleanupStatus.CONFIRMED
+                or _decision_error_code(cleanup_decision) == "CLEANUP_UNCONFIRMED"
+            ):
+                error = SupervisedScanError("CLEANUP_UNCONFIRMED")
+                error.cleanup_owner = coordinator
+                _notify_diagnostic(
+                    diagnostic_observer,
+                    _diagnostic_event(
+                        coordinator, stage=DiagnosticStage.FAILED, error_code=error.code
+                    ),
+                )
+                raise error from None
+            cancellation_code = _decision_error_code(cleanup_decision)
+            _notify_diagnostic(
+                diagnostic_observer,
+                _diagnostic_event(
+                    coordinator, stage=DiagnosticStage.FAILED, error_code=cancellation_code
+                ),
+            )
+        raise SupervisedScanError(cancellation_code) from None
     except SupervisedScanError as error:
         if coordinator is not None and not cleanup_attempted:
             cleanup_decision = _cleanup_after_failure(coordinator)
-            if _decision_error_code(cleanup_decision) == "CLEANUP_UNCONFIRMED":
-                raise SupervisedScanError("CLEANUP_UNCONFIRMED") from None
+            if (
+                cleanup_decision is None
+                or _decision_error_code(cleanup_decision) == "CLEANUP_UNCONFIRMED"
+            ):
+                error = SupervisedScanError("CLEANUP_UNCONFIRMED")
+                error.cleanup_owner = coordinator
+                raise error from None
+        if error.code == "CLEANUP_UNCONFIRMED":
+            error.cleanup_owner = coordinator
         if coordinator is not None:
             _notify_diagnostic(
                 diagnostic_observer,
@@ -263,18 +320,31 @@ def run_supervised_scan(
                 ),
             )
         raise
-    except (KeyboardInterrupt, SystemExit, GeneratorExit):
+    except (KeyboardInterrupt, SystemExit, GeneratorExit) as error:
         if coordinator is not None and not cleanup_attempted:
             _cleanup_after_failure(coordinator)
+        if coordinator is not None:
+            # Also retain ownership when the interruption came from the single
+            # cleanup attempt itself. No second, potentially blocking attempt.
+            error.cleanup_owner = coordinator
         raise
-    except Exception:
+    except Exception as exception:
         cleanup_decision = None
         if coordinator is not None and not cleanup_attempted:
             cleanup_decision = _cleanup_after_failure(coordinator)
-        if _decision_error_code(cleanup_decision) == "CLEANUP_UNCONFIRMED":
+        if coordinator is not None and (
+            cleanup_decision is None
+            or _decision_error_code(cleanup_decision) == "CLEANUP_UNCONFIRMED"
+        ):
             failure_code = "CLEANUP_UNCONFIRMED"
         else:
-            failure_code = "SCAN_FAILED"
+            failure_code = (
+                "SCAN_TIMED_OUT"
+                if isinstance(exception, IpcTimeoutError)
+                and cleanup_decision is not None
+                and _decision_error_code(cleanup_decision) == "SCAN_TIMED_OUT"
+                else "SCAN_FAILED"
+            )
             if coordinator is not None:
                 _notify_diagnostic(
                     diagnostic_observer,
@@ -286,4 +356,7 @@ def run_supervised_scan(
                 )
     finally:
         path_snapshot = None
-    raise SupervisedScanError(failure_code) from None
+    error = SupervisedScanError(failure_code)
+    if failure_code == "CLEANUP_UNCONFIRMED":
+        error.cleanup_owner = coordinator
+    raise error from None
