@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.2.0 — 2026-12-24 Windows x64 release candidate
+## v0.2.0 — 2026-12-24 Windows x64 public beta (pre-release)
 
 - Repositioned the product as **DevEnv Doctor — AI Coding Environment Doctor** with a redesigned PySide6 dashboard: product positioning, indeterminate scan progress, normal/warning/error/unconfirmed cards, category and status filters, an actionable-only mode, a detail pane, and a Chinese/English UI toggle.
 - Added AI coding environment diagnostics for Codex CLI, Claude Code CLI, npx, uv and uvx alongside the existing Python, Git, Node.js and npm checks. Discovery remains separate from version verification; untrusted or batch launchers are not executed.
@@ -11,8 +11,8 @@
 - Extended the report schema and protocol with structured diagnostic fields while retaining strict allowlists, bounded lengths, and shared redaction. JSON/HTML export remains disabled by default.
 - Added MCP and privacy regression tests, project-root protocol tests, GUI filter/language tests, and updated Codex/Claude/tool regression coverage.
 - Added real GUI screenshots and an interaction GIF generated from a synthetic demo configuration; no real user path or credential is included.
-- Prepared v0.2.0 release notes, license/third-party materials, and a Windows x64 portable candidate. Runtime dependency versions are unchanged from v0.1.1.
-- Verification for this candidate: unit tests, GUI smoke tests, lint checks, and a fresh local PyInstaller build were executed. Native validation on a clean standard-user Windows guest has not been completed and is recorded as `NOT_VERIFIED`; the v0.2.0 tag and GitHub Release have not been created.
+- Prepared v0.2.0 release notes, license/third-party materials, and a Windows x64 portable candidate. Runtime dependency versions are unchanged from v0.1.1. The corresponding-source archive retains the v0.1.1 payload and adds the official OpenSSL 3.0.18 source for the OpenSSL runtime DLLs; a dedicated Apache-2.0 license text and manifest rows cover those DLLs.
+- Verification: 1854 unit tests passed, 4 skipped; Ruff checks passed; a fresh local PyInstaller Windows x64 build passed; 14 native Windows IPC/Job integration tests passed under a filtered administrator token; targeted MCP, project-path, IPC, privacy and UNC no-network checks passed; the extracted package completed filtered-token scan, cancel, exit and no-leftover-process checks. True standard-user and clean Windows guest validation were not completed and remain `NOT_VERIFIED`. v0.2.0 is published as a GitHub Pre-release, not the Latest stable release.
 
 ## v0.1.1 — 2026-12-24 Windows x64 portable
 

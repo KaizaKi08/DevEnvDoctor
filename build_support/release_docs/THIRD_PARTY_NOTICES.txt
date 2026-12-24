@@ -51,10 +51,16 @@ bundled; Windows and the documented Microsoft x64 v14 Redistributable remain
 prerequisites where needed.
 The v0.2.0 payload additionally includes OpenSSL 3.0.18 runtime DLLs named
 libcrypto-3-x64.dll and libssl-3-x64.dll. They are covered by the CPython
-aggregate OpenSSL notice in licenses/CPython/LICENSE.txt and the OpenSSL rows
-in LICENSE_MANIFEST.csv; the official source archive remains the CPython
-3.13.9/OpenSSL source delivery. No new versioned third-party component was
-introduced.
+aggregate OpenSSL notice in licenses/CPython/LICENSE.txt, the dedicated
+Apache-2.0 text at licenses/OpenSSL/LICENSE.txt, and the OpenSSL rows in
+LICENSE_MANIFEST.csv. The official OpenSSL 3.0.18 source archive
+(openssl-3.0.18.tar.gz, SHA-256
+d80c34f5cf902dccf1f1b5df5ebb86d0392e37049e5d73df1b3abae72e4ffe8b) is included
+in DevEnvDoctor-v0.2.0-third-party-sources.zip. The OpenSSL source is an added
+corresponding-source item for the existing OpenSSL 3.0.18 component; it is not
+a new runtime dependency version. CPython 3.13.9 remains documented through the
+official binary correspondence and aggregate license/notices under
+licenses/CPython/.
 
 Pydantic 2.13.5 / Pydantic Core 2.46.5
 Root MIT texts are under licenses/python. The retained native Core extension

@@ -1,4 +1,4 @@
-DevEnv Doctor 0.2.0 — Windows x64 release candidate
+DevEnv Doctor 0.2.0 — Windows x64 public beta (pre-release)
 AI Coding Environment Doctor
 
 DevEnv Doctor is a local, read-only diagnostics tool for a Windows AI coding
@@ -6,7 +6,7 @@ environment. The GUI checks Codex CLI, Claude Code CLI, Python, Git, Node.js,
 npm, npx, uv and uvx locations; PATH entries; Codex/Claude MCP configuration;
 and the Codex configuration file metadata.
 
-The v0.2.0 release candidate adds static MCP configuration diagnostics:
+The v0.2.0 public beta adds static MCP configuration diagnostics:
 JSON/TOML syntax, structure and field types, required transport fields,
 command/script/cwd/interpreter paths, virtual-environment integrity, environment
 variable references, duplicate/conflicting cross-scope definitions and disabled
@@ -17,7 +17,8 @@ Installation
 1. Extract the complete DevEnvDoctor folder to a local fixed drive.
 2. Run DevEnvDoctor.exe. Keep the complete folder together. Do not launch
    DevEnvDoctorWorker.exe directly.
-3. Use a normal, non-elevated account. Windows 11 x64 is the validated platform.
+3. Use a normal, non-elevated account. Windows 11 x64 is the supported platform;
+   clean Windows guest validation for v0.2.0 is not complete.
 4. A clean Windows installation needs an official Microsoft Visual C++ v14
    Redistributable (x64). Version 14.52.37025 was used for v0.1.1 validation.
    The application does not install it and does not modify PATH, the registry,
@@ -55,13 +56,19 @@ Privacy
 
 Validation
 - Unit tests, GUI smoke tests, Ruff checks and a fresh PyInstaller Windows x64
-  build were executed for this release candidate.
-- The current build session was elevated. The native integration suite
-  intentionally refuses elevated contexts, and clean standard-user Windows
-  guest validation was not completed. Those results are NOT_VERIFIED, not
-  passed. The v0.1.1 clean-guest validation does not establish v0.2.0 GUI/Worker
-  behavior.
-- Windows 10 is not declared supported.
+  build were executed: 1854 passed, 4 skipped; Ruff checks passed.
+- The native Windows IPC/Job integration suite was run in a medium-integrity,
+  filtered administrator token (TokenElevation=0, administrator SID deny-only):
+  14 passed. This is not a true standard-user account.
+- The extracted v0.2.0 package was run in the same filtered token: a normal scan
+  completed with 19 diagnostics; cancellation showed the cancelled state and
+  confirmed cleanup; the application exited; no DevEnvDoctor or Worker process
+  remained.
+- True standard-user validation and clean Windows guest validation were NOT
+  performed for v0.2.0; those results are NOT_VERIFIED, not passed. The v0.1.1
+  clean-guest validation does not establish v0.2.0 GUI/Worker behavior.
+- This is a public beta pre-release, not the stable/Latest release. Windows 10 is
+  not declared supported.
 - The accepted A+C TOCTOU residual-risk policy from v0.1.1 is unchanged; this
   is not an atomic-launch guarantee or protection against malicious same-user,
   administrator or kernel attackers.
@@ -85,10 +92,13 @@ License and source
 - Qt 6.12.0 / PySide6 6.12.0 / Shiboken 6.12.0 are used under LGPLv3. The
   complete corresponding source archives are supplied in the companion
   DevEnvDoctor-v0.2.0-third-party-sources.zip (source-materials/...), which
-  must be distributed with this package. See SOURCE_CODE.txt for replacement
-  and relinking instructions.
+  must be distributed with this package. The archive retains the v0.1.1 source
+  payload for those unchanged libraries and adds the official OpenSSL 3.0.18
+  source for the OpenSSL runtime DLLs. See SOURCE_CODE.txt for replacement and
+  relinking instructions.
 - Mesa 11.2.2 / LLVM 3.6.2 notices and source archives are included for the
-  software OpenGL renderer opengl32sw.dll. CPython 3.13.9, OpenSSL 3.0.18,
-  Pydantic 2.13.5, pydantic-core 2.46.5 and PyInstaller 6.22.3 notices are
-  included.
+  software OpenGL renderer opengl32sw.dll. CPython 3.13.9, OpenSSL 3.0.18
+  (Apache-2.0 license at licenses/OpenSSL/LICENSE.txt and source in the
+  companion archive), Pydantic 2.13.5, pydantic-core 2.46.5 and PyInstaller
+  6.22.3 notices are included.
 - Do not remove or restrict the LGPL libraries' modification or debugging rights.

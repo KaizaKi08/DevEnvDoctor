@@ -2,9 +2,9 @@
 
 **Local, read-only diagnostics for Windows AI coding environments.** DevEnv Doctor helps you find out why Codex, Claude Code, MCP servers, Python, Node.js, npm, npx, uv, uvx, or Git are not working — without sending your configuration or credentials anywhere.
 
-[Download](https://github.com/KaizaKi08/DevEnvDoctor/releases/latest) · [中文](README.zh-CN.md) · [Installation](docs/installation.md) · [Security and privacy](docs/security.md) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/KaizaKi08/DevEnvDoctor/issues)
+[Download v0.2.0](https://github.com/KaizaKi08/DevEnvDoctor/releases/tag/v0.2.0) · [中文](README.zh-CN.md) · [Installation](docs/installation.md) · [Security and privacy](docs/security.md) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/KaizaKi08/DevEnvDoctor/issues)
 
-> **v0.2.0 release candidate.** The Windows x64 portable package and checksums are prepared for owner review. The v0.2.0 Git tag and GitHub Release have not been created yet.
+> **v0.2.0 public beta (GitHub Pre-release).** This is not the Latest stable release. Native Windows IPC/Job integration tests passed under a filtered administrator token (not a true standard-user account), and the package passed filtered-token scan/cancel/exit checks. True standard-user and clean Windows guest validation remain **NOT_VERIFIED** for v0.2.0. MCP diagnostics are static only; remote connectivity is not tested; diagnostic rule text is mainly English; there is no automatic system repair; the accepted A+C TOCTOU residual-risk policy is unchanged.
 
 ![DevEnv Doctor dashboard](docs/screenshots/dashboard-en.png)
 
@@ -53,12 +53,12 @@ Project-level configuration is only read after you explicitly select a project f
 
 ## Installation
 
-1. Download the Windows x64 portable package from [GitHub Releases](https://github.com/KaizaKi08/DevEnvDoctor/releases/latest). For this release candidate the expected asset is `DevEnvDoctor-v0.2.0-windows-x64.zip`.
+1. Download the Windows x64 portable package from the [v0.2.0 pre-release](https://github.com/KaizaKi08/DevEnvDoctor/releases/tag/v0.2.0). The asset is `DevEnvDoctor-v0.2.0-windows-x64.zip`.
 2. Extract the complete `DevEnvDoctor` folder to a local fixed drive and run `DevEnvDoctor.exe`. Keep the complete folder together. Do not launch `DevEnvDoctorWorker.exe` directly.
 3. A clean Windows installation needs the official Microsoft Visual C++ v14 Redistributable (x64). Version 14.52.37025 was used for v0.1.1 validation. The application does not install it automatically.
 4. No separate Python installation is required.
 
-The v0.2.0 release candidate uses the same runtime dependency versions as v0.1.1. The companion third-party source archive and license materials are included with the release package. See [installation](docs/installation.md) and [security](docs/security.md) for details.
+The v0.2.0 public beta uses the same runtime dependency versions as v0.1.1. The companion third-party source archive and license materials are included with the release package. The archive retains the v0.1.1 source payload and adds the official OpenSSL 3.0.18 source for the OpenSSL runtime DLLs. See [installation](docs/installation.md) and [security](docs/security.md) for details.
 
 ## Use it
 
@@ -81,13 +81,13 @@ JSON/HTML export is still disabled by default. If enabled by a future build, it 
 
 ## Supported platforms and limitations
 
-- Windows 11 x64 is the validated platform; Windows 10 is not declared supported. Python 3.11+ is required to run from source.
+- Windows 11 x64 is the supported platform; v0.2.0 clean Windows guest validation is not complete. Windows 10 is not declared supported. Python 3.11+ is required to run from source.
 - “Found” is not “verified runnable”: a batch launcher or an executable outside trusted roots may be discovered but not executed for a version query.
 - MCP checks are static. A syntactically valid server, path, and environment do not prove that the server will start or that a remote service is reachable.
 - Command enforcement inside Codex/Claude Code may use a different environment from the scanning process; command and environment findings are marked as suspected when that distinction matters.
 - Codex project-level configuration is loaded only for trusted projects; the scan does not verify that trust state.
 - Diagnostic rule text is currently English. The main window labels are available in Chinese and English.
-- The v0.2.0 release candidate has been exercised with unit tests and GUI smoke tests. Native validation on a clean standard-user Windows guest is still pending; `NOT_VERIFIED` is the correct claim until that validation is recorded.
+- The v0.2.0 public beta has unit, build, host GUI, filtered-administrator-token native integration, and filtered-token packaged scan/cancel/exit evidence. True standard-user and clean Windows guest validation remain pending; `NOT_VERIFIED` is the correct claim for those, and this release is a GitHub Pre-release rather than the Latest stable release.
 - The accepted A+C TOCTOU residual-risk policy from v0.1.1 remains unchanged. The application does not claim protection against malicious same-user, administrator, or kernel attackers.
 
 ## Run from source
@@ -110,7 +110,7 @@ Development checks:
 
 - DevEnv Doctor is licensed under the [MIT License](LICENSE).
 - The Windows package includes third-party notices, license texts, a per-file license manifest, and corresponding-source instructions. Qt 6.12.0 / PySide6 6.12.0 / Shiboken 6.12.0 are used under LGPLv3; do not restrict modification or reverse engineering of those libraries.
-- The companion third-party source archive contains the upstream source for the distributed LGPL components, Mesa/LLVM, CPython, pydantic-core crates, and the other recorded components. Keep it available with the binary release.
+- The companion third-party source archive contains the upstream source for the distributed LGPL components (Qt/PySide6/Shiboken), Mesa/LLVM, the pydantic-core crates, and the other recorded components, plus the official OpenSSL 3.0.18 source for the OpenSSL runtime DLLs. CPython 3.13.9 is documented through the official binary correspondence and its aggregate license/notices. Keep the archive available with the binary release.
 - No new runtime dependency was added in v0.2.0.
 
 ## Feedback

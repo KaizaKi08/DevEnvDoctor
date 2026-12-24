@@ -1,15 +1,15 @@
 # Install and use DevEnv Doctor 0.2.0
 
-## Windows 11 x64 portable candidate
+## Windows 11 x64 portable public beta (pre-release)
 
-Download the release assets from [GitHub Releases](https://github.com/KaizaKi08/DevEnvDoctor/releases/latest). The v0.2.0 release candidate is prepared locally; publication requires owner approval.
+Download the release assets from the [v0.2.0 pre-release](https://github.com/KaizaKi08/DevEnvDoctor/releases/tag/v0.2.0). This is a GitHub Pre-release, not the Latest stable release; true standard-user and clean Windows guest validation remain `NOT_VERIFIED`.
 
 1. Extract the complete `DevEnvDoctor` folder from `DevEnvDoctor-v0.2.0-windows-x64.zip` to a local fixed drive.
 2. A clean Windows installation needs an official Microsoft Visual C++ v14 Redistributable (x64). Version 14.52.37025 was used for v0.1.1 validation. The application does not install it automatically.
 3. Run `DevEnvDoctor.exe`. Do not launch `DevEnvDoctorWorker.exe` directly.
 4. No separate Python installation is required.
 
-The release is accompanied by a third-party source archive. Extract it into the same parent folder as `DevEnvDoctor`; it creates `source-materials/` for the corresponding Qt/PySide6/Shiboken, Mesa/LLVM, CPython, pydantic-core and other recorded sources. See `SOURCE_CODE.txt`, `THIRD_PARTY_NOTICES.txt` and `licenses/` in the package.
+The release is accompanied by a third-party source archive. Extract it into the same parent folder as `DevEnvDoctor`; it creates `source-materials/` for the corresponding Qt/PySide6/Shiboken, Mesa/LLVM, OpenSSL 3.0.18, pydantic-core and other recorded sources. CPython 3.13.9 is documented through its official binary correspondence and aggregate license/notices. See `SOURCE_CODE.txt`, `THIRD_PARTY_NOTICES.txt` and `licenses/` in the package.
 
 ## Run from source
 
@@ -42,6 +42,6 @@ Choose **开始扫描** / **Run scan** and review the results. The technical dia
 - Codex project-level configuration is effective only for trusted projects; trust state is not verified.
 - Command and environment findings can differ from the environment used by the AI client; uncertain findings are marked suspected.
 - MCP checks are static and do not prove that a server will start or that a remote service is reachable.
-- Native validation on a clean standard-user Windows guest for v0.2.0 has not been completed (`NOT_VERIFIED`).
+- Native IPC/Job integration tests passed under a filtered administrator token; true standard-user and clean Windows guest validation for v0.2.0 have not been completed (`NOT_VERIFIED`).
 - Windows 10 is not declared supported.
 - TOCTOU A+C is an accepted bounded residual risk; it is not an atomic-launch guarantee or protection against malicious same-user, administrator or kernel attackers.

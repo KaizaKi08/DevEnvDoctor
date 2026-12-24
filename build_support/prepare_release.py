@@ -6,14 +6,19 @@ from __future__ import annotations
 import csv
 import hashlib
 import shutil
+import tarfile
 import zipfile
 from pathlib import Path
+
+from build_source_archive import build_source_archive
 
 REPO = Path(__file__).resolve().parents[1]
 DIST = REPO / "dist" / "DevEnvDoctor"
 OLD_RELEASE = Path(r"D:\Projects\Archive\DevEnvDoctor\release\final-release-20261224")
 OLD_PACKAGE = OLD_RELEASE / "v0.1.1-package-extracted" / "DevEnvDoctor"
 OLD_SOURCE_ZIP = OLD_RELEASE / "DevEnvDoctor-v0.1.1-third-party-sources.zip"
+OPENSSL_TAR = Path(r"D:\Projects\DevEnvDoctor-v0.2.0-validation\openssl-3.0.18.tar.gz")
+OPENSSL_SHA256 = "d80c34f5cf902dccf1f1b5df5ebb86d0392e37049e5d73df1b3abae72e4ffe8b"
 RELEASE_ROOT = Path(r"D:\Projects\DevEnvDoctor-v0.2.0-release-20261224")
 STAGE = RELEASE_ROOT / "DevEnvDoctor"
 PACKAGE_ZIP = RELEASE_ROOT / "DevEnvDoctor-v0.2.0-windows-x64.zip"
@@ -43,6 +48,40 @@ def _stage_package() -> None:
     shutil.copy2(REPO / "CHANGELOG.md", STAGE / "CHANGELOG.md")
     for name in ("README.txt", "SOURCE_CODE.txt", "THIRD_PARTY_NOTICES.txt"):
         shutil.copy2(REPO / "build_support" / "release_docs" / name, STAGE / name)
+    _add_openssl_materials()
+
+
+def _add_openssl_materials() -> None:
+    license_dir = STAGE / "licenses" / "OpenSSL"
+    license_dir.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(OPENSSL_TAR, "r:gz") as archive:
+        member = archive.getmember("openssl-3.0.18/LICENSE.txt")
+        extracted = archive.extractfile(member)
+        if extracted is None:
+            raise SystemExit("OpenSSL LICENSE.txt could not be read.")
+        (license_dir / "LICENSE.txt").write_bytes(extracted.read())
+
+    component_path = STAGE / "EMBEDDED_COMPONENTS.csv"
+    with component_path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    fieldnames = list(rows[0].keys())
+    rows.append(
+        {
+            "component": "OpenSSL",
+            "version": "3.0.18",
+            "container": "_internal/libcrypto-3-x64.dll; _internal/libssl-3-x64.dll; _internal/libcrypto-3.dll; _internal/libssl-3.dll",
+            "inclusion_scope": "runtime payload; OpenSSL 3.0.18 binaries used by the CPython 3.13.9 runtime",
+            "license_expression": "Apache-2.0",
+            "source_sha256": OPENSSL_SHA256,
+            "notice_evidence": "licenses/CPython/LICENSE.txt; licenses/OpenSSL/LICENSE.txt; source-materials/openssl-3.0.18.tar.gz",
+            "coverage": "PASS_LICENSE_AND_SOURCE",
+            "gap": "Source added in v0.2.0; runtime version unchanged",
+        }
+    )
+    with component_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def _manifest_rows() -> list[dict[str, str]]:
@@ -130,6 +169,28 @@ def _update_manifest() -> None:
         rows.append(data)
 
     rows = list(by_file.values())
+    for row in rows:
+        file = row["file"]
+        if "libcrypto" in file or "libssl" in file:
+            row["license_evidence"] = "licenses/CPython/LICENSE.txt; licenses/OpenSSL/LICENSE.txt"
+            row["source_materials"] = (
+                f"{row['source_materials']}; DevEnvDoctor-v0.2.0-third-party-sources.zip "
+                "(source-materials/openssl-3.0.18.tar.gz)"
+            )
+            if file.endswith("-x64.dll"):
+                row["status"] = "PASS_OPENSSL_LICENSE_AND_SOURCE"
+                row["remaining_gap"] = "Source and license included; no independent legal review"
+        if file == "licenses/OpenSSL/LICENSE.txt":
+            row.update(
+                {
+                    "component": "OpenSSL",
+                    "version": "3.0.18",
+                    "license": "Apache-2.0",
+                    "license_evidence": "licenses/OpenSSL/LICENSE.txt",
+                    "source_materials": "DevEnvDoctor-v0.2.0-third-party-sources.zip (source-materials/openssl-3.0.18.tar.gz)",
+                    "status": "PASS_TEXT_OR_INDEX_PRESENT",
+                }
+            )
     rows.sort(key=lambda row: row["file"])
     fieldnames = list(rows[0].keys())
     with (STAGE / "LICENSE_MANIFEST.csv").open("w", encoding="utf-8", newline="") as handle:
@@ -158,9 +219,7 @@ def _zip_package() -> None:
 
 
 def _copy_source_archive() -> None:
-    if SOURCE_ZIP.exists():
-        SOURCE_ZIP.unlink()
-    shutil.copy2(OLD_SOURCE_ZIP, SOURCE_ZIP)
+    build_source_archive(OLD_SOURCE_ZIP, OPENSSL_TAR, SOURCE_ZIP)
 
 
 def _release_checksums() -> None:

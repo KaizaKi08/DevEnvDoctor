@@ -1,4 +1,4 @@
-# DevEnv Doctor v0.2.0 — release candidate
+# DevEnv Doctor v0.2.0 — public beta (pre-release)
 
 ## Highlights
 
@@ -12,16 +12,19 @@
 ## Assets
 
 - `DevEnvDoctor-v0.2.0-windows-x64.zip` — portable onedir package.
-- `DevEnvDoctor-v0.2.0-third-party-sources.zip` — companion corresponding-source materials; the third-party runtime versions are unchanged from v0.1.1 and the archive content is the same corresponding-source payload.
+- `DevEnvDoctor-v0.2.0-third-party-sources.zip` — companion corresponding-source materials; it retains the v0.1.1 source payload for the unchanged runtime components and adds the official OpenSSL 3.0.18 source for the OpenSSL runtime DLLs.
 - `SHA256SUMS.txt` — SHA-256 hashes for release assets.
 
 Runtime dependencies are unchanged from v0.1.1. The package still requires the official Microsoft Visual C++ v14 Redistributable (x64) on a clean Windows installation. Windows 11 x64 is the validated platform; Windows 10 is not declared supported.
 
 ## Validation status
 
-- Unit tests, GUI smoke tests, Ruff checks, and the Windows x64 PyInstaller build were executed for this candidate. Final unit run: 1854 passed, 4 skipped.
-- The extracted `DevEnvDoctor-v0.2.0-windows-x64.zip` was smoke-tested on the host: normal scan completed with 18 diagnostics; cancellation showed the cancelled state and confirmed cleanup; close succeeded; no DevEnvDoctor or Worker processes remained. These are host checks in an elevated session, not clean standard-user validation.
-- The current build session was elevated, so the native integration suite (which deliberately refuses elevated contexts) and clean standard-user Windows guest validation were **not** completed. These are recorded as `NOT_VERIFIED`, not as passed.
+- Unit tests, GUI smoke tests, Ruff checks, and the Windows x64 PyInstaller build were executed: 1854 passed, 4 skipped; Ruff checks passed.
+- Native Windows IPC/Job integration tests were run under a medium-integrity, filtered administrator token (TokenElevation=0, administrator SID deny-only): 14 passed. This is not a true standard-user account.
+- The extracted final package was run under the same filtered token: normal scan completed with 19 diagnostics; cancellation showed the cancelled state and confirmed cleanup; the application exited; no DevEnvDoctor or Worker process remained.
+- True standard-user validation and clean Windows guest validation were **not** completed for v0.2.0. They remain `NOT_VERIFIED` and are not represented as passed. This release is therefore published as a GitHub Pre-release, not the Latest stable release.
+- Targeted MCP, project-path, IPC, privacy, and UNC no-network validation passed under the filtered token. The UNC check made zero Python network calls; synthetic MCP command markers were not executed.
+- The package's license/third-party materials include the official OpenSSL 3.0.18 source in the companion archive, a dedicated OpenSSL Apache-2.0 license text, updated per-file manifest rows, and an OpenSSL embedded-component row.
 - v0.1.1's accepted A+C TOCTOU residual-risk policy is unchanged. This is not an atomic-launch guarantee or protection against malicious same-user, administrator, or kernel attackers.
 
 ## Known limitations
@@ -36,4 +39,4 @@ Runtime dependencies are unchanged from v0.1.1. The package still requires the o
 
 DevEnv Doctor is MIT-licensed. Third-party notices, license texts, the per-file manifest, replacement/relinking instructions, and corresponding-source materials are included with the release package. Qt/PySide6/Shiboken 6.12.0 are used under LGPLv3; do not restrict modification or reverse engineering of those libraries.
 
-The v0.2.0 Git tag and GitHub Release are not created until the project owner approves publication.
+v0.2.0 is published as a GitHub Pre-release. Promotion to a Latest stable release remains dependent on true standard-user and clean Windows guest validation.

@@ -3,9 +3,12 @@ DevEnv Doctor 0.2.0 — corresponding source and replacement information
 The binary release is accompanied by DevEnvDoctor-v0.2.0-third-party-sources.zip.
 Extract it into the same parent folder as the DevEnvDoctor directory. It creates
 a source-materials folder containing:
-- 9 official upstream source archives: Qt 6.12.0 modules (qtbase, qtdeclarative,
-  qtimageformats, qtsvg, qttools, qttranslations), PySide6/Shiboken6 6.12.0,
-  Mesa 11.2.2 and LLVM 3.6.2;
+- 9 official upstream source archives retained from v0.1.1: Qt 6.12.0 modules
+  (qtbase, qtdeclarative, qtimageformats, qtsvg, qttools, qttranslations),
+  PySide6/Shiboken6 6.12.0, Mesa 11.2.2 and LLVM 3.6.2;
+- the official OpenSSL 3.0.18 source archive openssl-3.0.18.tar.gz added for the
+  OpenSSL runtime DLLs in the v0.2.0 package, including the new
+  libcrypto-3-x64.dll and libssl-3-x64.dll;
 - 103 upstream Rust crate archives named by the pydantic-core all-targets SBOM;
 - source-index.json and SHA256SUMS.txt identifying every archive.
 
@@ -16,11 +19,16 @@ The Qt/PySide6/Shiboken archives include build, configure and packaging
 scripts. The Mesa/LLVM archives contain the source for the software OpenGL
 renderer. The crate archives are a conservative all-targets superset.
 
-v0.2.0 uses the same runtime dependency versions as v0.1.1. The v0.2.0 source
-archive is the same corresponding-source payload; this source delivery remains
-the companion for the unchanged third-party runtime components. The new
-OpenSSL 3.0.18 runtime DLLs libcrypto-3-x64.dll and libssl-3-x64.dll are covered
-by the CPython aggregate OpenSSL notice and are not a new versioned component.
+v0.2.0 uses the same runtime dependency versions as v0.1.1. Reuse of the v0.1.1
+corresponding-source payload for the unchanged Qt/PySide/Shiboken, Mesa/LLVM
+and pydantic-core components is therefore reasonable. For the OpenSSL 3.0.18
+runtime components, including the new libcrypto-3-x64.dll and libssl-3-x64.dll,
+v0.2.0 adds the official openssl-3.0.18.tar.gz source to the companion archive.
+The OpenSSL Apache-2.0 license text is also included in the package at
+licenses/OpenSSL/LICENSE.txt. CPython 3.13.9 itself is documented through the
+official binary correspondence and its aggregate license/notices under
+licenses/CPython/; a separate CPython source archive was not part of v0.1.1 and
+is not newly required for the unchanged runtime.
 
 LGPLv3 replacement and relinking
 - The onedir layout keeps Qt/PySide6/Shiboken DLL/PYD files separate from the

@@ -2,9 +2,9 @@
 
 **面向 Windows AI 编程用户的本地、只读环境诊断工具。** 它帮助你排查 Codex、Claude Code、MCP 配置、Python、Node.js、npm、npx、uv、uvx 和 Git 的常见问题，不上传配置或凭据。
 
-[下载](https://github.com/KaizaKi08/DevEnvDoctor/releases/latest) · [English](README.md) · [安装说明](docs/installation.md) · [安全与隐私](docs/security.md) · [更新日志](CHANGELOG.md) · [问题反馈](https://github.com/KaizaKi08/DevEnvDoctor/issues)
+[下载 v0.2.0](https://github.com/KaizaKi08/DevEnvDoctor/releases/tag/v0.2.0) · [English](README.md) · [安装说明](docs/installation.md) · [安全与隐私](docs/security.md) · [更新日志](CHANGELOG.md) · [问题反馈](https://github.com/KaizaKi08/DevEnvDoctor/issues)
 
-> **v0.2.0 发行候选版本。** Windows x64 便携包和校验文件已准备，等待项目所有者审核；v0.2.0 的 Git Tag 与 GitHub Release 尚未创建。
+> **v0.2.0 公开测试版（GitHub Pre-release）。** 它不是 Latest 正式版。原生 Windows IPC/Job 集成测试已在过滤管理员 Token（非真正标准用户账户）下通过，便携包也已完成该 Token 下的扫描、取消和退出验证。v0.2.0 的真正标准用户与干净 Windows 来宾验证仍为 **NOT_VERIFIED**。MCP 仅做静态诊断，不验证远程连通性；诊断规则文本目前主要为英文；不自动修复系统；TOCTOU 保留已接受的 A+C 限定残余风险。
 
 ![DevEnv Doctor 主界面](docs/screenshots/dashboard-zh.png)
 
@@ -53,12 +53,12 @@ Claude Code 的 `/doctor` 和 `/mcp`、Codex 的 `codex mcp list` 和 `/mcp`、M
 
 ## 安装
 
-1. 从 [GitHub Releases](https://github.com/KaizaKi08/DevEnvDoctor/releases/latest) 下载 Windows x64 便携包。本次发行候选版本的预期文件名为 `DevEnvDoctor-v0.2.0-windows-x64.zip`。
+1. 从 [v0.2.0 预发布页](https://github.com/KaizaKi08/DevEnvDoctor/releases/tag/v0.2.0) 下载 Windows x64 便携包。文件名为 `DevEnvDoctor-v0.2.0-windows-x64.zip`。
 2. 将完整的 `DevEnvDoctor` 文件夹解压到本地固定磁盘，运行 `DevEnvDoctor.exe`。请保持文件夹完整，不要直接运行 `DevEnvDoctorWorker.exe`。
 3. 干净的 Windows 安装需要官方 Microsoft Visual C++ v14 Redistributable (x64)；v0.1.1 验证使用 14.52.37025。程序不会自动安装它。
 4. 不需要单独安装 Python。
 
-v0.2.0 发行候选版本沿用 v0.1.1 的运行时依赖版本。发布包会附带对应的第三方源码归档与许可证材料。详见 [安装说明](docs/installation.md) 和 [安全说明](docs/security.md)。
+v0.2.0 公开测试版沿用 v0.1.1 的运行时依赖版本。发布包会附带对应的第三方源码归档与许可证材料；源码归档保留 v0.1.1 的源码载荷，并新增 OpenSSL 3.0.18 官方源码以覆盖 OpenSSL 运行库 DLL。详见 [安装说明](docs/installation.md) 和 [安全说明](docs/security.md)。
 
 ## 使用方法
 
@@ -81,13 +81,13 @@ JSON/HTML 导出默认仍然禁用。详见 [docs/security.md](docs/security.md)
 
 ## 平台与已知限制
 
-- 已声明验证平台为 Windows 11 x64；不支持 Windows 10。源码运行要求 Python 3.11+。
+- 支持平台为 Windows 11 x64；v0.2.0 的干净 Windows 来宾验证尚未完成，不支持 Windows 10。源码运行要求 Python 3.11+。
 - “已发现”不等于“已验证可运行”：批处理启动器或位于不受信任位置的程序可能只被发现，不会执行版本查询。
 - MCP 检查是静态检查。语法正确、路径存在、环境变量已设置，并不能证明 Server 一定能启动，也不能证明远程服务可连通。
 - Codex/Claude Code 实际执行命令时的环境可能与扫描进程不同；此时命令/环境变量问题会标记为“推测”。
 - Codex 项目级配置只对受信任项目生效，本工具不验证该信任状态。
 - 当前诊断规则文本为英文；主窗口标签支持中文和英文。
-- v0.2.0 发行候选版本已通过单元测试和 GUI 冒烟测试；尚未在干净的标准用户 Windows 来宾环境中完成原生验证，因此该验证状态为 `NOT_VERIFIED`。
+- v0.2.0 已通过单元测试、Ruff、PyInstaller 构建、过滤管理员 Token 下的原生 IPC/Job 集成测试和便携包扫描/取消/退出验证；真正标准用户和干净 Windows 来宾验证仍为 `NOT_VERIFIED`。本次以公开测试版（GitHub Pre-release）发布，不设为 Latest 正式版。
 - v0.1.1 已接受的 A+C TOCTOU 风险处置方案保持不变；不声称能防护恶意同用户、管理员或内核攻击者。
 
 ## 从源码运行
@@ -110,7 +110,7 @@ py -3.13 -m venv .venv
 
 - DevEnv Doctor 源代码使用 [MIT License](LICENSE)。
 - Windows 发布包包含第三方声明、许可证文本、逐文件许可证清单和对应源码说明。Qt 6.12.0 / PySide6 6.12.0 / Shiboken 6.12.0 以 LGPLv3 方式使用；不得限制对这些库的修改或逆向工程权利。
-- 配套第三方源码归档包含分发的 LGPL 组件、Mesa/LLVM、CPython、pydantic-core 等上游源码；请与二进制发布包一起保留。
+- 配套第三方源码归档包含分发的 LGPL 组件（Qt/PySide6/Shiboken）、Mesa/LLVM、pydantic-core crates 及其他记录组件，并新增 OpenSSL 3.0.18 官方源码以覆盖 OpenSSL 运行库 DLL；CPython 3.13.9 通过官方二进制对应证据和附属许可证/声明覆盖。请与二进制发布包一起保留。
 - v0.2.0 未新增运行时依赖。
 
 ## 问题反馈
