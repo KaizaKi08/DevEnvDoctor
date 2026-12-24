@@ -51,6 +51,19 @@ def test_ready_roundtrip_and_explicit_envelope(protocol):
     assert protocol.decode_frame(frame) == original
 
 
+def test_start_accepts_valid_project_root_and_rejects_unc(protocol):
+    with_root = message("START", {"deadline": 100.0, "project_root": r"D:\Projects\Demo"})
+    assert protocol.decode_frame(protocol.encode_message(with_root)) == with_root
+    for invalid in (
+        r"\\server\share",
+        "",
+        r"relative\path",
+        'C:\bad"path',
+    ):
+        with pytest.raises(protocol.ProtocolError):
+            protocol.encode_message(message("START", {"deadline": 100.0, "project_root": invalid}))
+
+
 def test_session_rejects_start_before_ready_without_partial_budget(protocol):
     session = protocol.ProtocolSession(SESSION)
     with pytest.raises(protocol.ProtocolError):
@@ -222,6 +235,13 @@ def diagnostic():
         "status": "passed",
         "suggestion": "",
         "evidence": ["Verified version: 3.13.9"],
+        "category": "environment",
+        "certainty": "confirmed",
+        "possible_causes": [],
+        "impact": "",
+        "repair_steps": [],
+        "docs_url": "",
+        "install_location": "",
     }
 
 

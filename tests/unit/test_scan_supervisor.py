@@ -71,6 +71,13 @@ def diagnostic():
         "status": "passed",
         "suggestion": "",
         "evidence": ["Verified version: 3.13.9"],
+        "category": "environment",
+        "certainty": "confirmed",
+        "possible_causes": [],
+        "impact": "",
+        "repair_steps": [],
+        "docs_url": "",
+        "install_location": "",
     }
 
 

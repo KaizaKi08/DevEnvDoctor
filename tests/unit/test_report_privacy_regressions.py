@@ -75,7 +75,10 @@ def renderer(request):
 def test_encoded_sensitive_input_is_removed_before_output(renderer, encode, raw: str) -> None:
     _, render, _ = renderer
     encoded = encode(raw)
-    output = render(_through_candidate(_report(f"Tool emitted {encoded}")))
+    output = render(
+        _through_candidate(_report(f"Tool emitted {encoded}")),
+        generated_at=datetime(2020, 1, 1, tzinfo=UTC),
+    )
     assert "9241" not in output
     assert encoded not in html.unescape(output)
     assert ("<REDACTED>" in output) or ("&lt;REDACTED&gt;" in output)

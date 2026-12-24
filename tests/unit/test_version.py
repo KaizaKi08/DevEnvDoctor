@@ -6,7 +6,7 @@ from dev_env_doctor.core.models import ScanReport
 
 
 def test_package_version_is_defined() -> None:
-    assert __version__ == "0.1.1"
+    assert __version__ == "0.2.0"
 
 
 def test_project_and_report_versions_agree_without_schema_upgrade():

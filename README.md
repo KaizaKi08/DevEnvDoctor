@@ -1,43 +1,90 @@
-# DevEnv Doctor
+# DevEnv Doctor — AI Coding Environment Doctor
 
-DevEnv Doctor v0.1.1 is a Windows desktop application for local, read-only checks of developer tools, PATH entries, and Codex configuration metadata. Results are shown in the PySide6 application.
+**Local, read-only diagnostics for Windows AI coding environments.** DevEnv Doctor helps you find out why Codex, Claude Code, MCP servers, Python, Node.js, npm, npx, uv, uvx, or Git are not working — without sending your configuration or credentials anywhere.
 
-The Windows x64 portable release is published on [GitHub Releases](https://github.com/KaizaKi08/DevEnvDoctor/releases/latest). The frozen v0.1.1 binaries were validated on a new Windows 11 x64 guest (Build 26300) under a local standard user, with no development Python installed and with the official Microsoft VC++ v14 x64 14.52.37025 prerequisite. The initial run without that runtime failed to load `python313.dll`; no zero-prerequisite compatibility is claimed.
+[Download](https://github.com/KaizaKi08/DevEnvDoctor/releases/latest) · [中文](README.zh-CN.md) · [Installation](docs/installation.md) · [Security and privacy](docs/security.md) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/KaizaKi08/DevEnvDoctor/issues)
 
-## Download and install
+> **v0.2.0 release candidate.** The Windows x64 portable package and checksums are prepared for owner review. The v0.2.0 Git tag and GitHub Release have not been created yet.
 
-1. Download `DevEnvDoctor-v0.1.1-windows-x64.zip` from [GitHub Releases](https://github.com/KaizaKi08/DevEnvDoctor/releases/latest).
-2. A clean Windows 11 x64 installation needs an official Microsoft Visual C++ v14 Redistributable (x64). Version 14.52.37025 was used for validation. The application does not install it automatically and does not modify PATH, the registry, accounts, or system settings.
-3. Extract the complete `DevEnvDoctor` folder to a local fixed drive and run `DevEnvDoctor.exe`. Keep the complete folder together and do not launch `DevEnvDoctorWorker.exe` directly.
+![DevEnv Doctor dashboard](docs/screenshots/dashboard-en.png)
+
+The dashboard shows actionable problems first, with normal, warning, error, and unconfirmed counts for three categories: developer environment, AI coding tools, and MCP configuration.
+
+![MCP diagnosis detail](docs/screenshots/mcp-details-en.png)
+
+Selecting a server shows the evidence, possible causes, impact, repair steps, redacted installation location, and official documentation. This view is filtered to MCP issues.
+
+![Short UI demo](docs/screenshots/demo.gif)
+
+Screenshots and the GIF use a synthetic demo configuration. No real user path, account, token, or API key is shown. See [docs/screenshots/README.md](docs/screenshots/README.md).
+
+## What problems does it solve?
+
+| Real problem | What DevEnv Doctor shows |
+| --- | --- |
+| A command works in one terminal but Codex/Claude Code cannot find it | Discovery in the permitted PATH, whether a version was safely verified, and whether the executable is trusted |
+| An MCP server does not start after a config edit | JSON/TOML syntax, required fields, transport conflicts, missing command/script/cwd paths, broken virtual-environment interpreters, and unset environment-variable references |
+| The same MCP server appears in several scopes | User, project, and local-scope definitions, with duplicate and conflicting definitions called out |
+| A server is intentionally disabled but hard to find | Codex `enabled = false`, Claude Code `disabledMcpServers`, and `disabledMcpjsonServers` |
+| A remote MCP URL fails | Static URL syntax checks only — no network request is made and connectivity is not claimed |
+| “Is my setup broken?” without a wall of version numbers | Issue-oriented summary, filters, and a detail pane with evidence and repair steps |
+
+## Supported tools and diagnostic scope
+
+| Category | Tools / configuration | What is checked |
+| --- | --- | --- |
+| Developer environment | Python, Git, Node.js, npm, npx, uv, uvx | Discovery, permitted install location, safe version verification when trust checks pass, and PATH issues |
+| AI coding tools | Codex CLI, Claude Code CLI | Discovery, location, safe version verification when available, and a clear “found but not verified” state |
+| MCP configuration | Codex, Claude Code | User and project scopes, static structure and field types, local transport fields, remote URL syntax, command/script/cwd/interpreter paths, env-var references, disabled/duplicate/conflict detection |
+
+**MCP scope locations checked**
+
+- Codex user config: `~/.codex/config.toml`; project config: selected project's `.codex/config.toml` (Codex loads it only for trusted projects; trust is not verified).
+- Claude Code user config: `~/.claude.json`; project config: selected project's `.mcp.json`; local scope: the selected project's entry in `~/.claude.json`.
+- Claude Code settings: `~/.claude/settings.json`, selected project `.claude/settings.json`, and `.claude/settings.local.json` for approval/disabled fields.
+
+Project-level configuration is only read after you explicitly select a project folder. The application does not recursively scan disks.
+
+## Installation
+
+1. Download the Windows x64 portable package from [GitHub Releases](https://github.com/KaizaKi08/DevEnvDoctor/releases/latest). For this release candidate the expected asset is `DevEnvDoctor-v0.2.0-windows-x64.zip`.
+2. Extract the complete `DevEnvDoctor` folder to a local fixed drive and run `DevEnvDoctor.exe`. Keep the complete folder together. Do not launch `DevEnvDoctorWorker.exe` directly.
+3. A clean Windows installation needs the official Microsoft Visual C++ v14 Redistributable (x64). Version 14.52.37025 was used for v0.1.1 validation. The application does not install it automatically.
 4. No separate Python installation is required.
 
-The release also provides `DevEnvDoctor-v0.1.1-third-party-sources.zip` and `SHA256SUMS.txt`. The source archive contains the official Qt/PySide6/Shiboken 6.12.0, Mesa 11.2.2, LLVM 3.6.2 and pydantic-core Rust crate sources. `THIRD_PARTY_NOTICES.txt`, `licenses/`, `LICENSE_MANIFEST.csv` and `SOURCE_CODE.txt` in the portable package document the component licenses, replacement/relinking route and corresponding source. The exact static link map of the software renderer is not asserted; full Mesa/LLVM source and notices are supplied. Keep the source archive available with the binary release.
+The v0.2.0 release candidate uses the same runtime dependency versions as v0.1.1. The companion third-party source archive and license materials are included with the release package. See [installation](docs/installation.md) and [security](docs/security.md) for details.
 
-## What it checks
+## Use it
 
-- Python, Git, and Node.js discovery and version verification for executables that pass the local trust checks.
-- npm and Codex CLI discovery. These checks use file metadata only.
-- PATH diagnostics using a bounded snapshot of the desktop process's PATH.
-- The presence and safety of the current user's default Codex `config.toml`, using metadata only.
+1. Choose **Select project folder…** if you want project-level MCP checks; otherwise only user-level configuration is checked.
+2. Choose **Run scan**. The scan runs in the background; the progress bar is indeterminate because no fake percentage is shown.
+3. Filter by **category** and **status**, or tick **Actionable items only**.
+4. Select a result to read the evidence, possible causes, impact, repair steps, and documentation.
+5. Closing the window or choosing **Cancel** requests cancellation and waits for confirmed process/resource cleanup. If cleanup cannot be confirmed, further scans and automatic closing are blocked.
 
-JSON and HTML file export is disabled by default. See the [privacy and security notes](docs/security.md) for what the application reads and how it handles scan data.
+## Privacy and read-only design
 
-During a scan, **取消扫描** requests cancellation. Closing the window also requests cancellation and waits asynchronously for confirmed process and resource cleanup. If cleanup cannot be confirmed, the application blocks further scans and automatic closing rather than reporting success.
+- **No network diagnostics.** The application does not call an online model, telemetry service, or remote MCP server. Remote MCP entries are checked for URL syntax only.
+- **No MCP execution.** It does not start MCP servers, run configured commands, execute `npx`/`uvx`, install packages, or modify configuration.
+- **Allowlisted extraction.** Raw configuration is never passed to the GUI, IPC, logs, or reports. Only selected diagnostic fields are extracted, and report output uses an explicit field allowlist plus shared redaction rules.
+- **Secrets stay out.** API keys, tokens, passwords, Authorization headers, cookies, and credential files are not read or displayed. Environment-variable checks test presence only; values are never read or shown.
+- **Controlled file access.** Configuration files are read only from fixed local volumes after path-component, reparse-point, and size checks. UNC paths, symlinks/reparse points, and oversized files are refused or reported as unverified.
+- **No automatic repair.** Repair steps are shown for you to perform; the application does not change PATH, the registry, permissions, or user configuration.
 
-External version queries require Worker DLL-search isolation, a validated system working directory, and repeated path, permission and file-identity checks. An unsafe or unknown check results in discovery only. The maintainer selected the A+C policy: retain these checks and discovery-only fallback while accepting the documented residual check/launch race. No protected-handle B architecture is implemented. This does not eliminate TOCTOU or claim resistance to malicious same-user processes, administrators or kernel attackers.
+JSON/HTML export is still disabled by default. If enabled by a future build, it uses the same reviewed field/redaction boundary. See [docs/security.md](docs/security.md).
 
-## Known limitations
+## Supported platforms and limitations
 
-- After cancellation, the primary status is correct, but the summary/empty state still says the scan failed (LOW wording issue).
-- The technical diagnostics area can be clipped at 1024x768; the recorded full-terminal validation used 1920x1080.
-- The close-while-scanning test does not cover every possible Worker phase; the early-close timing was operator-confirmed and its final Job/IPC state was not independently captured.
-- Windows 10 is not declared supported.
-- TOCTOU A+C is an accepted bounded residual risk; it is not an atomic-launch guarantee or protection against malicious same-user, administrator or kernel attackers.
-- JSON/HTML export remains disabled; diagnostic data is not uploaded.
+- Windows 11 x64 is the validated platform; Windows 10 is not declared supported. Python 3.11+ is required to run from source.
+- “Found” is not “verified runnable”: a batch launcher or an executable outside trusted roots may be discovered but not executed for a version query.
+- MCP checks are static. A syntactically valid server, path, and environment do not prove that the server will start or that a remote service is reachable.
+- Command enforcement inside Codex/Claude Code may use a different environment from the scanning process; command and environment findings are marked as suspected when that distinction matters.
+- Codex project-level configuration is loaded only for trusted projects; the scan does not verify that trust state.
+- Diagnostic rule text is currently English. The main window labels are available in Chinese and English.
+- The v0.2.0 release candidate has been exercised with unit tests and GUI smoke tests. Native validation on a clean standard-user Windows guest is still pending; `NOT_VERIFIED` is the correct claim until that validation is recorded.
+- The accepted A+C TOCTOU residual-risk policy from v0.1.1 remains unchanged. The application does not claim protection against malicious same-user, administrator, or kernel attackers.
 
-## Run from source on Windows
-
-Use Windows 11 x64 with Python 3.13. From the extracted source folder, run these commands in PowerShell.
+## Run from source
 
 ```powershell
 py -3.13 -m venv .venv
@@ -45,21 +92,21 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m dev_env_doctor.main
 ```
 
-Pip obtains PySide6, its Qt and Shiboken dependencies, and Pydantic from PyPI. In the application, choose **开始扫描**. See the [installation and usage guide](docs/installation.md) and the [changelog](CHANGELOG.md).
-
-## Development
-
-The project declares Python 3.11 as its minimum. Windows x64 with Python 3.13 is the development baseline.
+Development checks:
 
 ```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
-python -B -m pytest -q -p no:cacheprovider tests/unit
-python -B -m ruff check src tests
-python -B -m ruff format --check src tests
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/unit
+.\.venv\Scripts\python.exe -m ruff check src tests
 ```
 
-## License
+## License and third-party materials
 
-DevEnv Doctor source code is licensed under the [MIT License](LICENSE). Third-party dependencies are available under their respective licenses. Qt 6.12.0 / PySide6 6.12.0 / Shiboken 6.12.0 are distributed under LGPLv3; Qt translations use the GPLv3/commercial route. The binary release includes the applicable license texts and the companion corresponding-source archive. Do not restrict modification or reverse engineering of the LGPL libraries.
+- DevEnv Doctor is licensed under the [MIT License](LICENSE).
+- The Windows package includes third-party notices, license texts, a per-file license manifest, and corresponding-source instructions. Qt 6.12.0 / PySide6 6.12.0 / Shiboken 6.12.0 are used under LGPLv3; do not restrict modification or reverse engineering of those libraries.
+- The companion third-party source archive contains the upstream source for the distributed LGPL components, Mesa/LLVM, CPython, pydantic-core crates, and the other recorded components. Keep it available with the binary release.
+- No new runtime dependency was added in v0.2.0.
+
+## Feedback
+
+Open an issue at [github.com/KaizaKi08/DevEnvDoctor/issues](https://github.com/KaizaKi08/DevEnvDoctor/issues). Please do not paste real configuration files, credentials, or full user paths into an issue; use synthetic examples.

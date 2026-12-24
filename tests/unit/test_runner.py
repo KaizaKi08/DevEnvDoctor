@@ -8,20 +8,28 @@ from dev_env_doctor.core import models, runner
 from dev_env_doctor.core.models import DiagnosticResult, ProcessCleanupStatus, Severity
 from dev_env_doctor.core.scan_control import ScanCleanupUnconfirmedError
 
-TOOLS = ("python", "git", "node", "npm", "codex")
+TOOLS = ("python", "git", "node", "npm", "npx", "codex", "claude", "uv", "uvx")
 DISPLAY_NAMES = {
     "python": "Python",
     "git": "Git",
     "node": "Node.js",
     "npm": "npm",
+    "npx": "npx",
     "codex": "Codex CLI (local command-line tool)",
+    "claude": "Claude Code CLI",
+    "uv": "uv",
+    "uvx": "uvx",
 }
 SAFE_VERSIONS = {
     "python": "3.13.9",
     "git": "2.53.0.windows.3",
     "node": "22.1.0",
     "npm": "10.8.0",
+    "npx": "10.8.0",
     "codex": None,
+    "claude": "2.1.3",
+    "uv": "0.9.17",
+    "uvx": "0.9.17",
 }
 
 
@@ -61,7 +69,7 @@ def test_run_scan_probes_allowlisted_tools_in_order(monkeypatch: pytest.MonkeyPa
     report = runner.run_scan()
 
     assert calls == list(TOOLS)
-    assert [item.rule_id for item in report.diagnostics] == ["COMMAND_NOT_FOUND"] * 5
+    assert [item.rule_id for item in report.diagnostics] == ["COMMAND_NOT_FOUND"] * len(TOOLS)
     for tool, item in zip(TOOLS, report.diagnostics, strict=True):
         assert item.title == f"{DISPLAY_NAMES[tool]} not found in permitted locations"
         assert item.status == "found"
@@ -72,6 +80,23 @@ def test_run_scan_probes_allowlisted_tools_in_order(monkeypatch: pytest.MonkeyPa
             )
         else:
             assert item.summary == "The executable was not found in the permitted search locations."
+
+
+def test_modern_scan_passes_selected_project_root_to_mcp_collector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[str | None] = []
+    monkeypatch.setattr(runner, "probe_tool", lambda tool: _probe_result(tool, ProbeStatus.MISSING))
+    monkeypatch.setattr(runner, "inspect_codex_config", lambda: runner.CodexConfigState.UNVERIFIED)
+    monkeypatch.setattr(runner, "inspect_path_value", lambda _value: [])
+    monkeypatch.setattr(
+        runner,
+        "inspect_mcp_configs",
+        lambda root=None: seen.append(root) or [],
+    )
+    report = runner.run_scan(path_snapshot="", project_root=r"D:\Projects\Demo")
+    assert seen == [r"D:\Projects\Demo"]
+    assert report.diagnostics
 
 
 def test_run_scan_uses_local_cli_and_runtime_display_names(
@@ -121,7 +146,7 @@ def test_run_scan_describes_found_local_codex_cli_without_version(
     _patch_empty_path(monkeypatch)
 
     report = runner.run_scan()
-    codex = report.diagnostics[-1]
+    codex = next(item for item in report.diagnostics if item.title.startswith("Codex CLI"))
 
     assert codex.rule_id == "COMMAND_VERSION_UNVERIFIED"
     assert codex.status == "skipped"
@@ -225,7 +250,9 @@ def test_each_probe_status_maps_to_a_valid_diagnostic(
     assert first.evidence == (
         ["Verified version: 3.13.9"] if probe_status is ProbeStatus.VERIFIED else []
     )
-    assert [item.rule_id for item in report.diagnostics[1:]] == ["COMMAND_NOT_FOUND"] * 4
+    assert [item.rule_id for item in report.diagnostics[1:]] == ["COMMAND_NOT_FOUND"] * (
+        len(TOOLS) - 1
+    )
     assert all(item.status == "found" for item in report.diagnostics[1:])
 
 
@@ -359,7 +386,7 @@ def test_probe_exception_is_isolated_and_remaining_tools_are_probed(
     report = runner.run_scan()
 
     assert calls == list(TOOLS)
-    assert len(report.diagnostics) == 5
+    assert len(report.diagnostics) == len(TOOLS)
     assert report.diagnostics[0].rule_id == "COMMAND_PROBE_EXCEPTION"
     assert report.diagnostics[0].status == "error"
     assert "private-detail" not in report.model_dump_json()
@@ -384,7 +411,7 @@ def test_path_inspection_exception_is_reported_as_error_not_success(
     report = runner.run_scan()
 
     assert calls == list(TOOLS)
-    assert len(report.diagnostics) == 6
+    assert len(report.diagnostics) == len(TOOLS) + 1
     path_error = report.diagnostics[-1]
     assert path_error.rule_id == "PATH_SCAN_ERROR"
     assert path_error.status == "error"

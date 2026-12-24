@@ -9,11 +9,17 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QEventLoop, QSize, Qt, QThread, QTimer
 from PySide6.QtTest import QSignalSpy
-from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QPushButton
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QListWidget, QPushButton
 
 from dev_env_doctor import __version__
 from dev_env_doctor.collectors.config_files import CodexConfigState
-from dev_env_doctor.core.models import DiagnosticResult, ScanReport, Severity
+from dev_env_doctor.core.models import (
+    Certainty,
+    DiagnosticCategory,
+    DiagnosticResult,
+    ScanReport,
+    Severity,
+)
 from dev_env_doctor.core.rules.config_rules import codex_config_diagnostic
 from dev_env_doctor.core.scan_coordinator import (
     DiagnosticEvent,
@@ -48,7 +54,7 @@ def test_main_window_has_expected_title_size_and_scan_controls(qapp: QApplicatio
     window = MainWindow()
     try:
         assert window.windowTitle() == f"DevEnv Doctor {__version__}"
-        assert window.size() == QSize(1000, 680)
+        assert window.size() == QSize(1180, 780)
         assert window.findChild(QLabel, "productTitleLabel").text() == "DevEnv Doctor"
         assert window.findChild(QLabel, "statusLabel").text() == "尚未开始扫描"
         assert "环境诊断" in window.findChild(QLabel, "introLabel").text()
@@ -67,6 +73,8 @@ def test_confirmed_timeout_has_fixed_gui_message_and_keeps_exports_closed(qapp):
     try:
         window._on_scan_failed("SCAN_TIMED_OUT")
         assert window._status_label.text() == "扫描超时"
+        assert window._empty_state_label.text() == "扫描超时，未生成结果。"
+        assert window._diagnostic_statistics_label.text() == "扫描超时，暂无统计。"
         assert window._technical_error_code == "SCAN_TIMED_OUT"
         assert not window.export_json_button.isEnabled()
         assert not window.export_html_button.isEnabled()
@@ -361,6 +369,8 @@ def test_cancel_and_close_are_async_idempotent_and_cleanup_gated(
         else:
             assert window.scan_button.isEnabled()
             assert window._status_label.text() == "扫描已取消"
+            assert window._empty_state_label.text() == "扫描已取消，未生成结果。"
+            assert window._diagnostic_statistics_label.text() == "扫描已取消，暂无统计。"
     finally:
         release.set()
         if window._scan_thread is not None:
@@ -936,6 +946,51 @@ def test_statistics_errors_are_reported_without_raising(qapp: QApplication) -> N
         window._update_summary(malformed_report)
         assert window.findChild(QLabel, "diagnosticCountLabel").text() == "诊断总数：不可用"
         assert window.findChild(QLabel, "diagnosticStatisticsLabel").text() == "统计暂不可用。"
+    finally:
+        window.close()
+
+
+def test_category_status_filters_and_language_toggle(qapp: QApplication) -> None:
+    window = MainWindow()
+    backend = _diagnostic(
+        "COMMAND_VERSION",
+        "Python version",
+        Severity.INFO,
+        "Version verified.",
+        status="passed",
+    )
+    mcp = _diagnostic(
+        "MCP_COMMAND_PATH_MISSING",
+        "MCP command path does not exist",
+        Severity.ERROR,
+        "The path is missing.",
+        status="error",
+    )
+    mcp.category = DiagnosticCategory.MCP
+    mcp.certainty = Certainty.CONFIRMED
+    ai_tool = _diagnostic(
+        "COMMAND_NOT_FOUND",
+        "Claude Code CLI not found",
+        Severity.WARNING,
+        "The executable was not found.",
+        status="found",
+    )
+    ai_tool.category = DiagnosticCategory.AI_TOOLS
+    try:
+        _show_report(window, [backend, mcp, ai_tool])
+        category_combo = window.findChild(QComboBox, "categoryFilterCombo")
+        status_combo = window.findChild(QComboBox, "statusFilterCombo")
+        category_combo.setCurrentIndex(category_combo.findData(DiagnosticCategory.MCP.value))
+        assert window._result_list.count() == 1
+        status_combo.setCurrentIndex(status_combo.findData("error"))
+        assert window._result_list.count() == 1
+
+        language_combo = window.findChild(QComboBox, "languageCombo")
+        language_combo.setCurrentIndex(language_combo.findData("en"))
+        assert window.findChild(QPushButton, "scanButton").text() == "Run scan"
+        assert window._card_captions["normal"].text() == "Normal"
+        assert window._status_label.text() == "Scan complete: 3 diagnostic result(s)."
+        assert window.findChild(QLabel, "diagnosticCountLabel").text() == "Diagnostics: 3"
     finally:
         window.close()
 

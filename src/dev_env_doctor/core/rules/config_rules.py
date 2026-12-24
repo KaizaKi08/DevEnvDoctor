@@ -3,7 +3,12 @@
 from typing import Literal, NamedTuple
 
 from dev_env_doctor.collectors.config_files import CodexConfigState
-from dev_env_doctor.core.models import DiagnosticResult, Severity
+from dev_env_doctor.core.models import (
+    Certainty,
+    DiagnosticCategory,
+    DiagnosticResult,
+    Severity,
+)
 
 
 class ConfigFinding(NamedTuple):
@@ -73,6 +78,27 @@ _CODEX_CLI_TEXT = {
 CODEX_CLI_EVIDENCE = frozenset(_CODEX_CLI_TEXT.values())
 
 
+_CODEX_CONFIG_CAUSES = {
+    CodexConfigState.PRESENT.value: [],
+    CodexConfigState.MISSING.value: [
+        "The file ~/.codex/config.toml has not been created; Codex can use defaults."
+    ],
+    CodexConfigState.INACCESSIBLE.value: [
+        "The config path is locked or the current account lacks metadata access."
+    ],
+    CodexConfigState.UNSAFE.value: [
+        "The path uses a reparse point, remote volume, or another unsupported location."
+    ],
+    CodexConfigState.INVALID_FILE.value: [
+        "A directory or other non-regular item exists at the config path."
+    ],
+    CodexConfigState.TOO_LARGE.value: ["The config file is larger than the 1 MiB review limit."],
+    CodexConfigState.UNVERIFIED.value: [
+        "The current user profile or required path metadata could not be verified."
+    ],
+}
+
+
 def codex_config_diagnostic(state: CodexConfigState, *, cli_found: bool | None) -> DiagnosticResult:
     finding = CODEX_CONFIG_FINDINGS[state.value]
     return DiagnosticResult(
@@ -83,4 +109,15 @@ def codex_config_diagnostic(state: CodexConfigState, *, cli_found: bool | None) 
         severity=finding.severity,
         status=finding.status,
         evidence=[_CODEX_CLI_TEXT[cli_found]],
+        category=DiagnosticCategory.MCP,
+        certainty=Certainty.UNVERIFIED
+        if state is CodexConfigState.UNVERIFIED
+        else Certainty.CONFIRMED,
+        possible_causes=_CODEX_CONFIG_CAUSES[state.value],
+        impact=(
+            "Codex may ignore this config file or fall back to defaults; "
+            "MCP servers in it may not load."
+        ),
+        repair_steps=[finding.suggestion] if finding.suggestion else [],
+        docs_url="https://developers.openai.com/codex/config-reference",
     )

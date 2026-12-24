@@ -163,6 +163,13 @@ def test_process_cleanup_status_does_not_extend_public_model_fields_or_schema() 
         "evidence",
         "suggestion",
         "status",
+        "category",
+        "certainty",
+        "possible_causes",
+        "impact",
+        "repair_steps",
+        "docs_url",
+        "install_location",
     }
     assert set(ScanMetadata.model_fields) == {
         "scan_time",
@@ -229,6 +236,13 @@ def test_real_json_and_html_exports_exclude_internal_cleanup_attributes() -> Non
         "status",
         "suggestion",
         "evidence",
+        "category",
+        "certainty",
+        "possible_causes",
+        "impact",
+        "repair_steps",
+        "docs_url",
+        "install_location",
     }
     assert payload["diagnostics"][0]["evidence"] == ["Verified version: 3.13.9"]
     for output in (report.model_dump_json(), json_text, html_text):

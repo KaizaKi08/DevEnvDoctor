@@ -86,9 +86,14 @@ class ScanWorker(QObject):
     finished = Signal()
     diagnostic_event = Signal(object)
 
-    def __init__(self, cancellation: ScanCancellation | None = None) -> None:
+    def __init__(
+        self,
+        cancellation: ScanCancellation | None = None,
+        project_root: str | None = None,
+    ) -> None:
         super().__init__()
         self.cancellation = cancellation if cancellation is not None else ScanCancellation()
+        self.project_root = project_root
         self.cleanup_owner: object | None = None
         self._diagnostic_events: list[DiagnosticEvent] = []
 
@@ -113,11 +118,14 @@ class ScanWorker(QObject):
                 pass
 
         try:
-            report: ScanReport = supervised_scan.run_supervised_scan(
-                timeout_seconds=GUI_SCAN_TIMEOUT_SECONDS,
-                diagnostic_observer=observe,
-                cancellation=self.cancellation,
-            )
+            kwargs = {
+                "timeout_seconds": GUI_SCAN_TIMEOUT_SECONDS,
+                "diagnostic_observer": observe,
+                "cancellation": self.cancellation,
+            }
+            if self.project_root is not None:
+                kwargs["project_root"] = self.project_root
+            report: ScanReport = supervised_scan.run_supervised_scan(**kwargs)
         except supervised_scan.SupervisedScanError as error:
             self.cleanup_owner = error.cleanup_owner
             self.failed.emit(error.code)

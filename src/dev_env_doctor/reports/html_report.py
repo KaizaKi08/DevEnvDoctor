@@ -118,6 +118,13 @@ def _diagnostic_markup(diagnostics: object) -> str:
         "suggestion",
         "summary",
         "title",
+        "category",
+        "certainty",
+        "possible_causes",
+        "impact",
+        "repair_steps",
+        "docs_url",
+        "install_location",
     }
     for diagnostic in diagnostics:
         if not isinstance(diagnostic, dict) or set(diagnostic) != expected_fields:
@@ -130,16 +137,54 @@ def _diagnostic_markup(diagnostics: object) -> str:
             if evidence
             else "<p>没有可安全展示的证据。</p>"
         )
+        causes = diagnostic["possible_causes"]
+        if not isinstance(causes, list) or any(not isinstance(item, str) for item in causes):
+            raise HTMLReportError("Report possible causes are invalid.")
+        if causes:
+            causes_markup = (
+                "<ul>" + "".join(f"<li>{_escaped_text(item)}</li>" for item in causes) + "</ul>"
+            )
+        else:
+            causes_markup = "<p>未提供具体原因；请结合诊断依据判断。</p>"
+        steps = diagnostic["repair_steps"]
+        if not isinstance(steps, list) or any(not isinstance(item, str) for item in steps):
+            raise HTMLReportError("Report repair steps are invalid.")
+        if steps:
+            repair_markup = (
+                "<ol>" + "".join(f"<li>{_escaped_text(item)}</li>" for item in steps) + "</ol>"
+            )
+        else:
+            repair_markup = f"<p>{_escaped_text(diagnostic['suggestion'])}</p>"
+        impact_markup = (
+            f"<p>{_escaped_text(diagnostic['impact'])}</p>"
+            if diagnostic["impact"]
+            else f"<p>{_escaped_text(diagnostic['summary'])}</p>"
+        )
+        location_markup = (
+            f"<dt>安装位置</dt><dd>{_escaped_text(diagnostic['install_location'])}</dd>"
+            if diagnostic["install_location"]
+            else ""
+        )
+        docs_markup = (
+            f"<dt>官方文档</dt><dd>{_escaped_text(diagnostic['docs_url'])}</dd>"
+            if diagnostic["docs_url"]
+            else ""
+        )
         cards.append(
             '<article class="diagnostic">'
             f"<h3>{_escaped_text(diagnostic['title'])}</h3>"
             "<dl>"
             f"<dt>规则</dt><dd>{_escaped_text(diagnostic['rule_id'])}</dd>"
+            f"<dt>类别</dt><dd>{_escaped_text(diagnostic['category'])}</dd>"
+            f"<dt>置信程度</dt><dd>{_escaped_text(diagnostic['certainty'])}</dd>"
             f"<dt>严重程度</dt><dd>{_escaped_text(diagnostic['severity'])}</dd>"
             f"<dt>状态</dt><dd>{_escaped_text(diagnostic['status'])}</dd>"
             f"<dt>摘要</dt><dd>{_escaped_text(diagnostic['summary'])}</dd>"
-            f"<dt>建议</dt><dd>{_escaped_text(diagnostic['suggestion'])}</dd>"
+            f"<dt>影响范围</dt><dd>{impact_markup}</dd>"
+            f"<dt>可能原因</dt><dd>{causes_markup}</dd>"
+            f"<dt>修复步骤</dt><dd>{repair_markup}</dd>"
             f'<dt>证据</dt><dd class="evidence">{evidence_markup}</dd>'
+            f"{location_markup}{docs_markup}"
             "</dl></article>\n"
         )
     return "".join(cards)

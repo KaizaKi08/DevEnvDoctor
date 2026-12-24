@@ -20,6 +20,22 @@ class Severity(StrEnum):
     ERROR = "error"
 
 
+class DiagnosticCategory(StrEnum):
+    """User-facing diagnostic groups."""
+
+    ENVIRONMENT = "environment"
+    AI_TOOLS = "ai_tools"
+    MCP = "mcp"
+
+
+class Certainty(StrEnum):
+    """How strongly the static evidence supports a diagnostic finding."""
+
+    CONFIRMED = "confirmed"
+    SUSPECTED = "suspected"
+    UNVERIFIED = "unverified"
+
+
 class ProcessCleanupStatus(StrEnum):
     """Internal confirmation for a direct child and its managed output readers.
 
@@ -49,6 +65,13 @@ class DiagnosticResult(StrictModel):
     evidence: list[str] = Field(default_factory=list)
     suggestion: str = ""
     status: Literal["found", "passed", "skipped", "error"] = "found"
+    category: DiagnosticCategory = DiagnosticCategory.ENVIRONMENT
+    certainty: Certainty = Certainty.CONFIRMED
+    possible_causes: list[NonBlankString] = Field(default_factory=list, max_length=8)
+    impact: str = ""
+    repair_steps: list[NonBlankString] = Field(default_factory=list, max_length=8)
+    docs_url: str = ""
+    install_location: str = ""
 
 
 class ScanMetadata(StrictModel):

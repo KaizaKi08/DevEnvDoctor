@@ -36,6 +36,10 @@ _VERSION_PATTERNS = {
     "python": re.compile(r"Python ([0-9]+\.[0-9]+\.[0-9]+)"),
     "git": re.compile(r"git version ([0-9]+\.[0-9]+\.[0-9]+(?:\.windows\.[0-9]+)?)"),
     "node": re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)"),
+    "npx": re.compile(r"([0-9]+\.[0-9]+\.[0-9]+)"),
+    "claude": re.compile(r"(?:Claude Code\s+)?([0-9]+\.[0-9]+\.[0-9]+)(?:\s*\(.*\))?"),
+    "uv": re.compile(r"(?:uvx|uv)\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s*\(.*\))?"),
+    "uvx": re.compile(r"(?:uvx|uv)\s+([0-9]+\.[0-9]+\.[0-9]+)(?:\s*\(.*\))?"),
 }
 _ENVIRONMENT_RECEIPT_SCRIPT = (
     "import os,sys; "
@@ -75,7 +79,11 @@ TOOL_SPECS = {
     "git": ToolSpec("git", ("--version",)),
     "node": ToolSpec("node", ("--version",)),
     "npm": ToolSpec("npm", None),
+    "npx": ToolSpec("npx", ("--version",)),
     "codex": ToolSpec("codex", None),
+    "claude": ToolSpec("claude", ("--version",)),
+    "uv": ToolSpec("uv", ("--version",)),
+    "uvx": ToolSpec("uvx", ("--version",)),
 }
 
 

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dev-env-doctor"
-version = "0.1.1"
-description = "Read-only diagnostics for Windows developer environments."
+version = "0.2.0"
+description = "Read-only AI coding environment diagnostics for Windows."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

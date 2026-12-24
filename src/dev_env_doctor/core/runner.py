@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """Read-only orchestration for one developer-environment scan."""
 
 import re
@@ -10,19 +11,32 @@ from dev_env_doctor.collectors.commands import (
 )
 from dev_env_doctor.collectors.config_files import CodexConfigState, inspect_codex_config
 from dev_env_doctor.collectors.environment import inspect_path_value, inspect_process_path
-from dev_env_doctor.core.models import DiagnosticResult, ProcessCleanupStatus, ScanReport, Severity
+from dev_env_doctor.collectors.mcp_config import inspect_mcp_configs
+from dev_env_doctor.core.models import (
+    Certainty,
+    DiagnosticCategory,
+    DiagnosticResult,
+    ProcessCleanupStatus,
+    ScanReport,
+    Severity,
+)
 from dev_env_doctor.core.rules.config_rules import codex_config_diagnostic
 from dev_env_doctor.core.scan_control import ScanCleanupUnconfirmedError
 from dev_env_doctor.privacy.redaction import redact_text
 
-_TOOLS = ("python", "git", "node", "npm", "codex")
+_TOOLS = ("python", "git", "node", "npm", "npx", "codex", "claude", "uv", "uvx")
 _DISPLAY_NAMES = {
     "python": "Python",
     "git": "Git",
     "node": "Node.js",
     "npm": "npm",
+    "npx": "npx",
     "codex": "Codex CLI (local command-line tool)",
+    "claude": "Claude Code CLI",
+    "uv": "uv",
+    "uvx": "uvx",
 }
+_AI_TOOL_IDS = frozenset({"codex", "claude"})
 _PATH_RULE_IDS = frozenset(
     {
         "PATH_EMPTY",
@@ -38,6 +52,10 @@ _VERSION_PATTERNS = {
     "git": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:\.windows\.[0-9]+)?"),
     "node": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
     "npm": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+    "npx": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+    "claude": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+    "uv": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+    "uvx": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
 }
 _MAX_PUBLIC_VERSION_LENGTH = 160
 
@@ -51,6 +69,13 @@ def _diagnostic(
     status: str,
     evidence: list[str] | None = None,
     suggestion: str = "",
+    category: DiagnosticCategory = DiagnosticCategory.ENVIRONMENT,
+    certainty: Certainty = Certainty.CONFIRMED,
+    possible_causes: list[str] | None = None,
+    impact: str = "",
+    repair_steps: list[str] | None = None,
+    docs_url: str = "",
+    install_location: str = "",
 ) -> DiagnosticResult:
     return DiagnosticResult(
         rule_id=rule_id,
@@ -60,16 +85,26 @@ def _diagnostic(
         evidence=evidence or [],
         suggestion=suggestion,
         status=status,
+        category=category,
+        certainty=certainty,
+        possible_causes=possible_causes or [],
+        impact=impact,
+        repair_steps=repair_steps or ([suggestion] if suggestion else []),
+        docs_url=docs_url,
+        install_location=install_location,
     )
 
 
-def _unverified_command(tool: str) -> DiagnosticResult:
+def _unverified_command(tool: str, executable: str | None = None) -> DiagnosticResult:
     display_name = _DISPLAY_NAMES.get(tool, tool)
     summary = "The executable was found, but its version was not verified."
     suggestion = "Review the tool locally if version verification is required."
     if tool == "codex":
         summary = "The local Codex CLI was found, but its version was not verified."
         suggestion = "This scan does not inspect ChatGPT web, accounts, or login status."
+    elif tool == "claude":
+        summary = "The local Claude Code CLI was found, but its version was not verified."
+        suggestion = "This scan does not inspect Anthropic accounts or login status."
     return _diagnostic(
         "COMMAND_VERSION_UNVERIFIED",
         f"{display_name} version not verified",
@@ -77,12 +112,28 @@ def _unverified_command(tool: str) -> DiagnosticResult:
         summary,
         status="skipped",
         suggestion=suggestion,
+        category=DiagnosticCategory.AI_TOOLS
+        if tool in _AI_TOOL_IDS
+        else DiagnosticCategory.ENVIRONMENT,
+        certainty=Certainty.UNVERIFIED,
+        possible_causes=[
+            "The executable is outside the trusted installation locations.",
+            "The executable is a batch launcher or does not return a recognized version.",
+        ],
+        impact="The tool was discovered, but this scan cannot confirm its version or safe execution.",
+        repair_steps=[
+            "Install the tool under an approved system location, or verify its version manually."
+        ],
+        install_location=redact_text(executable) if isinstance(executable, str) else "",
     )
 
 
 def _map_probe_result(tool: str, result: CommandProbeResult) -> DiagnosticResult:
     status = result.status
     display_name = _DISPLAY_NAMES.get(tool, tool)
+    category = (
+        DiagnosticCategory.AI_TOOLS if tool in _AI_TOOL_IDS else DiagnosticCategory.ENVIRONMENT
+    )
     if status is ProbeStatus.VERIFIED:
         version = result.version
         pattern = _VERSION_PATTERNS.get(tool)
@@ -99,8 +150,13 @@ def _map_probe_result(tool: str, result: CommandProbeResult) -> DiagnosticResult
                 "The tool version was verified.",
                 status="passed",
                 evidence=[f"Verified version: {version}"],
+                category=category,
+                impact="The tool is available for commands that require this version.",
+                install_location=redact_text(result.executable)
+                if isinstance(result.executable, str)
+                else "",
             )
-        return _unverified_command(tool)
+        return _unverified_command(tool, result.executable)
 
     if status is ProbeStatus.MISSING:
         if tool == "codex":
@@ -112,6 +168,14 @@ def _map_probe_result(tool: str, result: CommandProbeResult) -> DiagnosticResult
                 "This result does not indicate whether Codex in ChatGPT web is available.",
                 status="found",
                 suggestion="This scan does not inspect ChatGPT web, accounts, or login status.",
+                category=category,
+                possible_causes=[
+                    "Codex CLI is not installed, or its executable is outside the permitted discovery locations."
+                ],
+                impact="Local Codex CLI checks and MCP configuration tooling cannot rely on this command.",
+                repair_steps=[
+                    "Install Codex CLI or make it available from an approved local location, then rescan."
+                ],
             )
         return _diagnostic(
             "COMMAND_NOT_FOUND",
@@ -120,10 +184,18 @@ def _map_probe_result(tool: str, result: CommandProbeResult) -> DiagnosticResult
             "The executable was not found in the permitted search locations.",
             status="found",
             suggestion="Review the local tool installation and permitted search locations.",
+            category=category,
+            possible_causes=[
+                "The tool is not installed, or its executable is not in a permitted PATH location."
+            ],
+            impact=f"Features and MCP servers that require {display_name} may not start.",
+            repair_steps=[
+                f"Install {display_name} or add its installation directory to PATH, then rescan."
+            ],
         )
 
     if status is ProbeStatus.FOUND_UNVERIFIED:
-        return _unverified_command(tool)
+        return _unverified_command(tool, result.executable)
 
     failures = {
         ProbeStatus.NONZERO_EXIT: (
@@ -153,6 +225,15 @@ def _map_probe_result(tool: str, result: CommandProbeResult) -> DiagnosticResult
         "The tool could not be verified during this check.",
         status="error",
         suggestion="Retry the check later or inspect the tool locally.",
+        category=category,
+        possible_causes=["The version command failed, timed out, or returned an unexpected error."],
+        impact="Version verification is unavailable; the tool may still work locally.",
+        repair_steps=[
+            "Retry the scan; if the problem persists, run the tool locally and check its installation."
+        ],
+        install_location=redact_text(result.executable)
+        if isinstance(result.executable, str)
+        else "",
     )
 
 
@@ -165,21 +246,68 @@ def _probe_exception(tool: str) -> DiagnosticResult:
         "The tool probe could not be completed.",
         status="error",
         suggestion="Retry the check later.",
+        category=DiagnosticCategory.AI_TOOLS
+        if tool in _AI_TOOL_IDS
+        else DiagnosticCategory.ENVIRONMENT,
+        possible_causes=["The tool probe raised an unexpected error before a result was produced."],
+        impact="This tool could not be assessed in the current scan.",
+        repair_steps=["Retry the scan; if the problem persists, inspect the tool locally."],
     )
+
+
+_PATH_CAUSES = {
+    "PATH_EMPTY": ["The process PATH is empty."],
+    "PATH_EMPTY_ENTRY": ["PATH contains an empty entry."],
+    "PATH_DUPLICATE_ENTRY": ["PATH contains equivalent duplicate entries."],
+    "PATH_MISSING_ENTRY": ["A PATH directory does not exist or is unavailable."],
+    "PATH_RELATIVE_ENTRY": [
+        "PATH contains a relative entry whose meaning depends on the working directory."
+    ],
+    "PATH_ENTRY_UNKNOWN": [
+        "A PATH entry could not be verified safely (for example, a remote or reparse-point path)."
+    ],
+}
 
 
 def _sanitize_path_diagnostic(item: DiagnosticResult) -> DiagnosticResult:
     if not isinstance(item, DiagnosticResult) or item.rule_id not in _PATH_RULE_IDS:
         raise ValueError("PATH collector returned an unsupported diagnostic")
 
+    repair = redact_text(item.suggestion)
     return DiagnosticResult(
         rule_id=item.rule_id,
         title=redact_text(item.title),
         severity=item.severity,
         summary=redact_text(item.summary),
         evidence=[redact_text(value) for value in item.evidence if isinstance(value, str)],
-        suggestion=redact_text(item.suggestion),
+        suggestion=repair,
         status=item.status,
+        category=DiagnosticCategory.ENVIRONMENT,
+        certainty=Certainty.UNVERIFIED
+        if item.status == "skipped" or item.rule_id == "PATH_ENTRY_UNKNOWN"
+        else Certainty.CONFIRMED,
+        possible_causes=_PATH_CAUSES.get(
+            item.rule_id, ["A PATH entry did not pass the static check."]
+        ),
+        impact="Commands may not resolve to the expected tool or may run from an unexpected directory.",
+        repair_steps=[repair] if repair else [],
+    )
+
+
+def _mcp_scan_error() -> DiagnosticResult:
+    return _diagnostic(
+        "MCP_SCAN_ERROR",
+        "MCP configuration scan failed",
+        "The static MCP configuration scan could not be completed.",
+        status="error",
+        suggestion="Retry the scan; if the problem persists, inspect the configuration locally.",
+        category=DiagnosticCategory.MCP,
+        possible_causes=["The MCP configuration collector could not complete its static checks."],
+        impact="MCP configuration diagnostics are incomplete.",
+        repair_steps=[
+            "Retry the scan; if the problem persists, inspect the configuration locally."
+        ],
+        docs_url="https://modelcontextprotocol.io/specification/2025-06-18/basic/transports",
     )
 
 
@@ -191,10 +319,16 @@ def _path_scan_error() -> DiagnosticResult:
         "The current process PATH could not be checked.",
         status="error",
         suggestion="Review the process environment locally and retry the check.",
+        category=DiagnosticCategory.ENVIRONMENT,
+        possible_causes=["The process PATH could not be read or inspected safely."],
+        impact="Tool discovery and PATH diagnostics may be incomplete.",
+        repair_steps=[
+            "Retry the scan; if the problem persists, inspect the PATH in a local shell."
+        ],
     )
 
 
-def run_scan(*, path_snapshot: str | None = None) -> ScanReport:
+def run_scan(*, path_snapshot: str | None = None, project_root: str | None = None) -> ScanReport:
     """Probe the fixed tool list and inspect the supplied diagnostic PATH.
 
     Ordinary tool failures are recorded independently. Unconfirmed process
@@ -241,6 +375,12 @@ def run_scan(*, path_snapshot: str | None = None) -> ScanReport:
         except Exception:
             config_state = CodexConfigState.UNVERIFIED
         diagnostics.append(codex_config_diagnostic(config_state, cli_found=codex_cli_found))
+        try:
+            diagnostics.extend(inspect_mcp_configs(project_root))
+        except ScanCleanupUnconfirmedError:
+            raise
+        except Exception:
+            diagnostics.append(_mcp_scan_error())
 
     try:
         path_diagnostics = (

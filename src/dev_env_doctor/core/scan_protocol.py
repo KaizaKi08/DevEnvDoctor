@@ -13,7 +13,8 @@ import struct
 from datetime import datetime
 from enum import StrEnum
 
-from dev_env_doctor.core.models import DiagnosticResult, Severity
+from dev_env_doctor.core.models import Certainty, DiagnosticCategory, DiagnosticResult, Severity
+from dev_env_doctor.core.rules.mcp_rules import MCP_DOCS_URLS
 from dev_env_doctor.core.scan_control import StopReason
 from dev_env_doctor.reports.json_report import (
     JSON_SCHEMA_VERSION,
@@ -34,7 +35,22 @@ MAX_PATH_POSITIONS = 128
 MAX_PATH_ENTRY_BYTES = 1024
 _SESSION_ID = re.compile(r"[0-9a-f]{32}")
 _ENVELOPE_FIELDS = {"version", "session_id", "sequence", "type", "payload"}
-_DIAGNOSTIC_FIELDS = {"rule_id", "title", "summary", "severity", "status", "suggestion", "evidence"}
+_DIAGNOSTIC_FIELDS = {
+    "rule_id",
+    "title",
+    "summary",
+    "severity",
+    "status",
+    "suggestion",
+    "evidence",
+    "category",
+    "certainty",
+    "possible_causes",
+    "impact",
+    "repair_steps",
+    "docs_url",
+    "install_location",
+}
 _REASONS = frozenset(reason.value for reason in StopReason)
 _FAILURE_CODES = frozenset({"SCAN_FAILED", "STARTUP_FAILED", "PROTOCOL_ERROR", "INTERRUPTED"})
 
@@ -67,7 +83,7 @@ _PAYLOAD_FIELDS = {
     MessageType.STOP_OBSERVED: {"reason"},
     MessageType.CLEANUP_UNCONFIRMED: set(),
 }
-_EXTENDED_START_FIELDS = _PAYLOAD_FIELDS[MessageType.START] | {"diagnostic_input"}
+_START_ALLOWED_FIELDS = {"deadline", "diagnostic_input", "project_root"}
 _REPORT_FIELDS = {"schema_version", "metadata", "diagnostics"}
 _METADATA_FIELDS = {"scan_time", "app_version", "platform", "python_version"}
 
@@ -80,7 +96,7 @@ def _validate_tree(value: object, depth: int = 0, nodes: list[int] | None = None
     if depth > MAX_DEPTH or nodes[0] > 4096:
         raise ProtocolError()
     if type(value) is dict:
-        if len(value) > 8:
+        if len(value) > 16:
             raise ProtocolError()
         for key, item in value.items():
             if type(key) is not str or len(key) > 64:
@@ -110,7 +126,8 @@ def _validate_diagnostics(items: object) -> list[dict[str, object]]:
     for item in items:
         if type(item) is not dict or set(item) != _DIAGNOSTIC_FIELDS:
             raise ProtocolError()
-        if any(type(item[key]) is not str for key in _DIAGNOSTIC_FIELDS - {"evidence"}):
+        string_fields = _DIAGNOSTIC_FIELDS - {"evidence", "possible_causes", "repair_steps"}
+        if any(type(item[key]) is not str for key in string_fields):
             raise ProtocolError()
         if item["rule_id"] not in REVIEWED_RULE_IDS:
             raise ProtocolError()
@@ -118,11 +135,25 @@ def _validate_diagnostics(items: object) -> list[dict[str, object]]:
             raise ProtocolError()
         if item["status"] not in {"found", "passed", "skipped", "error"}:
             raise ProtocolError()
+        if item["category"] not in {category.value for category in DiagnosticCategory}:
+            raise ProtocolError()
+        if item["certainty"] not in {certainty.value for certainty in Certainty}:
+            raise ProtocolError()
+        if item["docs_url"] and (
+            len(item["docs_url"]) > 512 or item["docs_url"] not in MCP_DOCS_URLS
+        ):
+            raise ProtocolError()
         evidence = item["evidence"]
         if type(evidence) is not list or len(evidence) > 1:
             raise ProtocolError()
         if any(type(value) is not str for value in evidence):
             raise ProtocolError()
+        for key in ("possible_causes", "repair_steps"):
+            values = item[key]
+            if type(values) is not list or len(values) > 8:
+                raise ProtocolError()
+            if any(type(value) is not str or len(value) > 512 for value in values):
+                raise ProtocolError()
         diagnostic = DiagnosticResult(**item)
         # Reuse the existing field/rule/redaction/evidence boundary, not a new
         # permissive serializer. No report metadata/default factories are used.
@@ -187,6 +218,23 @@ def validate_path_snapshot(value: object) -> str:
     return value
 
 
+def validate_project_root(value: object) -> str:
+    """Accept one bounded local drive-absolute project path without resolving it."""
+    if type(value) is not str or len(value) > MAX_PATH_CHARS:
+        raise ProtocolError()
+    if any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in value):
+        raise ProtocolError()
+    try:
+        size = len(value.encode("utf-8", errors="strict"))
+    except UnicodeEncodeError:
+        size = MAX_PATH_BYTES + 1
+    if size > MAX_PATH_BYTES or '"' in value:
+        raise ProtocolError()
+    if re.match(r"[A-Za-z]:[\\/]", value) is None:
+        raise ProtocolError()
+    return value
+
+
 def _validated_message(value: object) -> dict[str, object]:
     _validate_tree(value)
     if type(value) is not dict or set(value) != _ENVELOPE_FIELDS:
@@ -206,8 +254,10 @@ def _validated_message(value: object) -> dict[str, object]:
     if type(payload) is not dict:
         raise ProtocolError()
     fields = set(payload)
-    extended_start = kind is MessageType.START and fields == _EXTENDED_START_FIELDS
-    if fields != _PAYLOAD_FIELDS[kind] and not extended_start:
+    if kind is MessageType.START:
+        if "deadline" not in fields or not fields <= _START_ALLOWED_FIELDS:
+            raise ProtocolError()
+    elif fields != _PAYLOAD_FIELDS[kind]:
         raise ProtocolError()
     safe_payload = dict(payload)
     if kind is MessageType.START:
@@ -216,7 +266,7 @@ def _validated_message(value: object) -> dict[str, object]:
             raise ProtocolError()
         if type(deadline) is int and float(deadline) != deadline:
             raise ProtocolError()
-        if extended_start:
+        if "diagnostic_input" in payload:
             diagnostic_input = payload["diagnostic_input"]
             if (
                 type(diagnostic_input) is not dict
@@ -226,6 +276,8 @@ def _validated_message(value: object) -> dict[str, object]:
             ):
                 raise ProtocolError()
             validate_path_snapshot(diagnostic_input["value"])
+        if "project_root" in payload:
+            validate_project_root(payload["project_root"])
     elif kind in (MessageType.STOP, MessageType.STOP_OBSERVED):
         if type(payload["reason"]) is not str or payload["reason"] not in _REASONS:
             raise ProtocolError()

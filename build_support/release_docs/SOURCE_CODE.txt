@@ -1,0 +1,48 @@
+DevEnv Doctor 0.2.0 — corresponding source and replacement information
+
+The binary release is accompanied by DevEnvDoctor-v0.2.0-third-party-sources.zip.
+Extract it into the same parent folder as the DevEnvDoctor directory. It creates
+a source-materials folder containing:
+- 9 official upstream source archives: Qt 6.12.0 modules (qtbase, qtdeclarative,
+  qtimageformats, qtsvg, qttools, qttranslations), PySide6/Shiboken6 6.12.0,
+  Mesa 11.2.2 and LLVM 3.6.2;
+- 103 upstream Rust crate archives named by the pydantic-core all-targets SBOM;
+- source-index.json and SHA256SUMS.txt identifying every archive.
+
+The distributed Qt/PySide6/Shiboken binaries are the official 6.12.0 wheel
+files. Their RECORD hashes and the corresponding upstream source archives
+identify the release. The application applies no patches to these libraries.
+The Qt/PySide6/Shiboken archives include build, configure and packaging
+scripts. The Mesa/LLVM archives contain the source for the software OpenGL
+renderer. The crate archives are a conservative all-targets superset.
+
+v0.2.0 uses the same runtime dependency versions as v0.1.1. The v0.2.0 source
+archive is the same corresponding-source payload; this source delivery remains
+the companion for the unchanged third-party runtime components. The new
+OpenSSL 3.0.18 runtime DLLs libcrypto-3-x64.dll and libssl-3-x64.dll are covered
+by the CPython aggregate OpenSSL notice and are not a new versioned component.
+
+LGPLv3 replacement and relinking
+- The onedir layout keeps Qt/PySide6/Shiboken DLL/PYD files separate from the
+  application executables. The application does not lock or hash-check them.
+- To use a modified compatible library, build it from the corresponding source
+  and replace the matching file in _internal/PySide6 (Qt6*.dll, pyside6.abi3.dll,
+  Qt*.pyd) or _internal/shiboken6 (shiboken6.abi3.dll, Shiboken.pyd). Keep the
+  rest of the folder and all other libraries unchanged.
+- No source patches, object-file relinking or proprietary installation keys are
+  required by this package. Build requirements are documented by the upstream
+  projects (Qt CMake/configure and pyside-setup build_scripts).
+- Do not restrict modification or reverse engineering of the LGPL libraries.
+
+License texts
+- LGPL-3.0-only, GPL-3.0-only, GPL-2.0-only, Qt-GPL-exception-1.0 and the other
+  SPDX texts are under licenses/upstream-catalogue/<module>/LICENSES/.
+- A canonical LGPLv3 text is at
+  licenses/upstream-catalogue/pyside-setup-everywhere-src-6.12.0/LICENSES/LGPL-3.0-only.txt.
+- Third-party notices are in THIRD_PARTY_NOTICES.txt.
+
+Source availability
+The companion source archive is the corresponding-source delivery for this
+release. Keep it available with the binary release for as long as the
+applicable licenses require. Do not distribute this package without the
+companion source archive.

@@ -185,6 +185,22 @@ def test_worker_entry_does_not_scan_before_valid_start(monkeypatch):
     assert len(transport.sent) == 1
 
 
+def test_worker_entry_forwards_selected_project_root(monkeypatch):
+    session_id = "d" * 32
+    start = _entry_frame(
+        session_id,
+        0,
+        "START",
+        {"deadline": 110.0, "project_root": r"D:\Projects\Demo"},
+    )
+    session_id, transport = _run_entry_with_fake_transport(
+        monkeypatch, [start], runner_result=_entry_report()
+    )
+    result = scan_worker_entry.run_worker(session_id, 1, 2)
+    assert result == 0
+    scan_worker_entry.runner.run_scan.assert_called_once_with(project_root=r"D:\Projects\Demo")
+
+
 def test_worker_entry_runs_once_and_naturally_exits_after_candidate(monkeypatch):
     session_id = "d" * 32
     start = _entry_frame(session_id, 0, "START", {"deadline": 110.0})

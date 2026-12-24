@@ -224,17 +224,22 @@ def test_modern_scan_combines_config_and_cli_and_serializes_only_reviewed_text(
     )
     monkeypatch.setattr(runner, "probe_tool", probe)
     monkeypatch.setattr(runner, "inspect_path_value", Mock(return_value=[]))
+    monkeypatch.setattr(runner, "inspect_mcp_configs", Mock(return_value=[]))
     report = runner.run_scan(path_snapshot="")
-    result = report.diagnostics[-1]
+    result = next(item for item in report.diagnostics if item.rule_id == "CODEX_CONFIG_PRESENT")
 
     assert [request.args[0] for request in probe.call_args_list] == [
         "python",
         "git",
         "node",
         "npm",
+        "npx",
         "codex",
+        "claude",
+        "uv",
+        "uvx",
     ]
-    assert len(report.diagnostics) == 6
+    assert len(report.diagnostics) == 10
     assert result.rule_id == "CODEX_CONFIG_PRESENT"
     assert result.evidence == [evidence]
 
@@ -267,6 +272,6 @@ def test_legacy_full_scan_and_fixed_probe_keep_previous_candidate_rules(monkeypa
         "probe_tool",
         lambda tool: commands.CommandProbeResult(tool, commands.ProbeStatus.MISSING),
     )
-    assert len(runner.run_scan().diagnostics) == 5
-    assert len(runner.run_probe().diagnostics) == 5
+    assert len(runner.run_scan().diagnostics) == len(runner._TOOLS)
+    assert len(runner.run_probe().diagnostics) == len(runner._TOOLS)
     forbidden.assert_not_called()

@@ -189,6 +189,7 @@ def local_tools(monkeypatch):
     popen = Mock(side_effect=AssertionError("unexpected tool launch"))
     monkeypatch.setattr(commands.subprocess, "Popen", popen)
     monkeypatch.setattr(runner, "inspect_codex_config", lambda: CodexConfigState.UNVERIFIED)
+    monkeypatch.setattr(runner, "inspect_mcp_configs", lambda _root=None: [])
     return SimpleNamespace(
         files=files, fs=fs, drives=drives, roots=roots, env=worker_environment, popen=popen
     )
@@ -270,7 +271,9 @@ def test_lookup_only_tools_never_execute_with_a_snapshot(local_tools, tool, suff
 def test_empty_path_never_uses_worker_path(local_tools):
     local_tools.files.add(ntpath.normcase(r"C:\Windows\System32\python.exe"))
     report = runner.run_scan(path_snapshot="")
-    assert [item.rule_id for item in report.diagnostics] == ["COMMAND_NOT_FOUND"] * 5 + [
+    assert [item.rule_id for item in report.diagnostics] == ["COMMAND_NOT_FOUND"] * len(
+        runner._TOOLS
+    ) + [
         "CODEX_CONFIG_UNVERIFIED",
         "PATH_EMPTY",
     ]

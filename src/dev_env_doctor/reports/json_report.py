@@ -4,8 +4,15 @@ import json
 import re
 from datetime import datetime
 
-from dev_env_doctor.core.models import DiagnosticResult, ScanReport, Severity
+from dev_env_doctor.core.models import (
+    Certainty,
+    DiagnosticCategory,
+    DiagnosticResult,
+    ScanReport,
+    Severity,
+)
 from dev_env_doctor.core.rules.config_rules import CODEX_CLI_EVIDENCE, CODEX_CONFIG_FINDINGS
+from dev_env_doctor.core.rules.mcp_rules import MCP_DOCS_URLS, MCP_RULE_EVIDENCE, MCP_RULE_IDS
 from dev_env_doctor.core.runner import _DISPLAY_NAMES, _MAX_PUBLIC_VERSION_LENGTH
 from dev_env_doctor.privacy.redaction import redact_text
 
@@ -22,41 +29,57 @@ _PROBE_ERROR_TITLES = frozenset(f"{name} probe failed" for name in _DISPLAY_NAME
 _PROBE_ERROR_RULES = frozenset({"COMMAND_PROBE_ERROR", "COMMAND_PROBE_EXCEPTION"})
 _SEVERITIES = frozenset(item.value for item in Severity)
 _STATUSES = frozenset({"found", "passed", "skipped", "error"})
-REVIEWED_RULE_IDS = frozenset(
-    {
-        "COMMAND_VERSION",
-        "COMMAND_VERSION_UNVERIFIED",
-        "COMMAND_NOT_FOUND",
-        "COMMAND_NONZERO_EXIT",
-        "COMMAND_TIMEOUT",
-        "COMMAND_PROBE_ERROR",
-        "COMMAND_PROBE_EXCEPTION",
-        "PATH_EMPTY",
-        "PATH_EMPTY_ENTRY",
-        "PATH_DUPLICATE_ENTRY",
-        "PATH_MISSING_ENTRY",
-        "PATH_RELATIVE_ENTRY",
-        "PATH_ENTRY_UNKNOWN",
-        "PATH_SCAN_ERROR",
-        "REQUIRED_VARIABLES_PRESENT",
-        "SYSTEMROOT_WINDIR_MATCH",
-        "TEMP_TMP_VALID",
-        "PATH_PRESENT",
-        "UNICODE_VALUE_MATCH",
-        "SENSITIVE_VARIABLES_ABSENT",
-        "TOOL_CHILD_STARTED",
-        "TOOL_CHILD_ENVIRONMENT_RECEIVED",
-        "TOOL_CHILD_SENSITIVE_VARIABLES_ABSENT",
-        "TOOL_CHILD_EXIT_SUCCESS",
-        "TOOL_CHILD_OUTPUT_VALID",
-    }
-) | frozenset(CODEX_CONFIG_FINDINGS)
+REVIEWED_RULE_IDS = (
+    frozenset(
+        {
+            "COMMAND_VERSION",
+            "COMMAND_VERSION_UNVERIFIED",
+            "COMMAND_NOT_FOUND",
+            "COMMAND_NONZERO_EXIT",
+            "COMMAND_TIMEOUT",
+            "COMMAND_PROBE_ERROR",
+            "COMMAND_PROBE_EXCEPTION",
+            "PATH_EMPTY",
+            "PATH_EMPTY_ENTRY",
+            "PATH_DUPLICATE_ENTRY",
+            "PATH_MISSING_ENTRY",
+            "PATH_RELATIVE_ENTRY",
+            "PATH_ENTRY_UNKNOWN",
+            "PATH_SCAN_ERROR",
+            "REQUIRED_VARIABLES_PRESENT",
+            "SYSTEMROOT_WINDIR_MATCH",
+            "TEMP_TMP_VALID",
+            "PATH_PRESENT",
+            "UNICODE_VALUE_MATCH",
+            "SENSITIVE_VARIABLES_ABSENT",
+            "TOOL_CHILD_STARTED",
+            "TOOL_CHILD_ENVIRONMENT_RECEIVED",
+            "TOOL_CHILD_SENSITIVE_VARIABLES_ABSENT",
+            "TOOL_CHILD_EXIT_SUCCESS",
+            "TOOL_CHILD_OUTPUT_VALID",
+        }
+    )
+    | frozenset(CODEX_CONFIG_FINDINGS)
+    | MCP_RULE_IDS
+)
 _COMMAND_VERSION_PATTERNS = {
     "python": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+    "Python": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
     "git": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:\.windows\.[0-9]+)?"),
+    "Git": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:\.windows\.[0-9]+)?"),
     "node": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+    "Node.js": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
     "npm": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+    "npx": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+    "claude": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+    "Claude Code CLI": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+    "uv": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+    "uvx": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
 }
+_CATEGORIES = frozenset(item.value for item in DiagnosticCategory)
+_CERTAINTIES = frozenset(item.value for item in Certainty)
+_MAX_LIST_ITEMS = 8
+_MAX_LIST_ITEM_LENGTH = 512
 _PATH_POSITION_EVIDENCE = {
     "PATH_EMPTY_ENTRY": re.compile(r"Empty item positions: [0-9]+(?:, [0-9]+)*\."),
     "PATH_DUPLICATE_ENTRY": re.compile(
@@ -123,6 +146,8 @@ def safe_evidence(diagnostic: DiagnosticResult) -> list[str]:
 
     if rule_id == "PATH_EMPTY":
         return [value] if value == "No PATH entries were available." else []
+    if rule_id in MCP_RULE_IDS:
+        return [value] if value == MCP_RULE_EVIDENCE[rule_id] else []
     if rule_id in CODEX_CONFIG_FINDINGS:
         return [value] if value in CODEX_CLI_EVIDENCE else []
     path_pattern = _PATH_POSITION_EVIDENCE.get(rule_id)
@@ -134,7 +159,9 @@ def safe_evidence(diagnostic: DiagnosticResult) -> list[str]:
         if not isinstance(title, str) or diagnostic.status != "passed":
             return []
         tool = title.removesuffix(" version")
-        version_pattern = _COMMAND_VERSION_PATTERNS.get(tool)
+        version_pattern = _COMMAND_VERSION_PATTERNS.get(tool) or _COMMAND_VERSION_PATTERNS.get(
+            tool.lower()
+        )
         prefix = "Verified version: "
         if value.startswith(prefix) and version_pattern is not None:
             version = value[len(prefix) :]
@@ -164,6 +191,19 @@ def diagnostic_text(diagnostic: DiagnosticResult) -> tuple[str, str, str]:
     return diagnostic.title, diagnostic.summary, diagnostic.suggestion
 
 
+def _safe_text_list(values: object, *, machine_names: tuple[str, ...]) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    result: list[str] = []
+    for value in values[:_MAX_LIST_ITEMS]:
+        if not isinstance(value, str) or len(value) > _MAX_LIST_ITEM_LENGTH:
+            continue
+        text = _safe_text(value, "", machine_names=machine_names)
+        if text:
+            result.append(text)
+    return result
+
+
 def _diagnostic_payload(
     diagnostic: DiagnosticResult,
     *,
@@ -190,6 +230,25 @@ def _diagnostic_payload(
         severity_value, status_value = config.severity.value, config.status
 
     title, summary, suggestion = diagnostic_text(diagnostic)
+    category = diagnostic.category
+    category_value = (
+        category.value
+        if isinstance(category, DiagnosticCategory)
+        else category
+        if isinstance(category, str) and category in _CATEGORIES
+        else DiagnosticCategory.ENVIRONMENT.value
+    )
+    certainty = diagnostic.certainty
+    certainty_value = (
+        certainty.value
+        if isinstance(certainty, Certainty)
+        else certainty
+        if isinstance(certainty, str) and certainty in _CERTAINTIES
+        else Certainty.UNVERIFIED.value
+    )
+    docs_url = diagnostic.docs_url
+    if not isinstance(docs_url, str) or len(docs_url) > 512 or docs_url not in MCP_DOCS_URLS:
+        docs_url = ""
     return {
         "rule_id": rule_id,
         "title": _safe_text(
@@ -211,6 +270,23 @@ def _diagnostic_payload(
             machine_names=machine_names,
         ),
         "evidence": safe_evidence(diagnostic),
+        "category": category_value,
+        "certainty": certainty_value,
+        "possible_causes": _safe_text_list(diagnostic.possible_causes, machine_names=machine_names),
+        "impact": _safe_text(
+            diagnostic.impact,
+            "",
+            allow_empty=True,
+            machine_names=machine_names,
+        ),
+        "repair_steps": _safe_text_list(diagnostic.repair_steps, machine_names=machine_names),
+        "docs_url": docs_url,
+        "install_location": _safe_text(
+            diagnostic.install_location,
+            "",
+            allow_empty=True,
+            machine_names=machine_names,
+        ),
     }
 
 

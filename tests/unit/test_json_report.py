@@ -68,6 +68,13 @@ def test_json_schema_is_parseable_uses_export_time_and_explicit_field_allowlist(
         "evidence",
         "suggestion",
         "status",
+        "category",
+        "certainty",
+        "possible_causes",
+        "impact",
+        "repair_steps",
+        "docs_url",
+        "install_location",
     }
     assert parsed["diagnostics"][0]["title"] == '诊断 "标题" \\ component\n第二行 <b>text</b>'
     assert parsed["diagnostics"][0]["summary"] == 'Summary with quote: " and newline\nUnicode: 中文'

@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.2.0 — 2026-12-24 Windows x64 release candidate
+
+- Repositioned the product as **DevEnv Doctor — AI Coding Environment Doctor** with a redesigned PySide6 dashboard: product positioning, indeterminate scan progress, normal/warning/error/unconfirmed cards, category and status filters, an actionable-only mode, a detail pane, and a Chinese/English UI toggle.
+- Added AI coding environment diagnostics for Codex CLI, Claude Code CLI, npx, uv and uvx alongside the existing Python, Git, Node.js and npm checks. Discovery remains separate from version verification; untrusted or batch launchers are not executed.
+- Added static MCP configuration diagnostics for Codex (`~/.codex/config.toml`, selected project `.codex/config.toml`) and Claude Code (`~/.claude.json`, selected project `.mcp.json`, project approval/disabled settings). Checks include JSON/TOML syntax, structure and field types, required transport fields, command/script/cwd/interpreter paths, virtual-environment integrity, environment-variable references, duplicate/conflicting cross-scope definitions, and disabled servers.
+- Added deterministic fault explanations with evidence, possible causes, impact, repair steps, confidence (confirmed/suspected/unverified), category, and allowlisted official documentation links. No online model API is used.
+- Added explicit project-folder selection. Project configuration is read only from the selected directory; no recursive disk scan is performed. The selected path is passed to the isolated Worker over the existing bounded scan protocol.
+- Preserved the read-only/privacy boundary: no MCP server start, no configured-command execution, no `npx`/`uvx` install/download, no network contact for remote servers, no credential-file reads, no automatic repair, no telemetry, and no raw configuration passed to the GUI, IPC, logs, or reports.
+- Extended the report schema and protocol with structured diagnostic fields while retaining strict allowlists, bounded lengths, and shared redaction. JSON/HTML export remains disabled by default.
+- Added MCP and privacy regression tests, project-root protocol tests, GUI filter/language tests, and updated Codex/Claude/tool regression coverage.
+- Added real GUI screenshots and an interaction GIF generated from a synthetic demo configuration; no real user path or credential is included.
+- Prepared v0.2.0 release notes, license/third-party materials, and a Windows x64 portable candidate. Runtime dependency versions are unchanged from v0.1.1.
+- Verification for this candidate: unit tests, GUI smoke tests, lint checks, and a fresh local PyInstaller build were executed. Native validation on a clean standard-user Windows guest has not been completed and is recorded as `NOT_VERIFIED`; the v0.2.0 tag and GitHub Release have not been created.
+
 ## v0.1.1 — 2026-12-24 Windows x64 portable
 
 - Replaced `os.access`-based executable mutation decisions with Windows Token/DACL access checks, conservative dangerous-privilege rejection and failure-closed handling.

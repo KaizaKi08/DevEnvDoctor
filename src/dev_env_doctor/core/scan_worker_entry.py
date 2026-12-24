@@ -96,9 +96,11 @@ def run_worker(
             if start["type"] != MessageType.START.value:
                 raise ValueError("START is required before scanning.")
             diagnostic_input = start["payload"].get("diagnostic_input")
+            project_root = start["payload"].get("project_root")
             del start
             if require_path_snapshot != (diagnostic_input is not None) or (
-                mode is not WorkerTaskMode.FULL_SCAN and diagnostic_input is not None
+                mode is not WorkerTaskMode.FULL_SCAN
+                and (diagnostic_input is not None or project_root is not None)
             ):
                 return int(WorkerExitCode.STARTUP_FAILED)
             path_snapshot = diagnostic_input["value"] if diagnostic_input is not None else None
@@ -107,11 +109,12 @@ def run_worker(
             return int(WorkerExitCode.STARTUP_FAILED)
         try:
             if mode is WorkerTaskMode.FULL_SCAN:
-                report = (
-                    runner.run_scan()
-                    if path_snapshot is None
-                    else runner.run_scan(path_snapshot=path_snapshot)
-                )
+                kwargs: dict[str, object] = {}
+                if path_snapshot is not None:
+                    kwargs["path_snapshot"] = path_snapshot
+                if project_root is not None:
+                    kwargs["project_root"] = project_root
+                report = runner.run_scan(**kwargs)
             elif mode is WorkerTaskMode.ENVIRONMENT_PROBE:
                 report = run_probe()
             else:
@@ -131,6 +134,7 @@ def run_worker(
             return int(_send_failed(session, transport, session_id, child_sequence, "SCAN_FAILED"))
         finally:
             path_snapshot = None
+            project_root = None
         try:
             candidate = _message(
                 session_id,

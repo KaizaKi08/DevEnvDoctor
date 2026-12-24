@@ -1,0 +1,88 @@
+DevEnv Doctor 0.2.0 — third-party notices
+
+The application is MIT-licensed. Third-party components retain their own
+licenses. LICENSE_MANIFEST.csv maps every package file to its component;
+EMBEDDED_COMPONENTS.csv records embedded packages and conservative Rust SBOM
+coverage. License texts and attribution files are under licenses/.
+
+Qt 6.12.0 / PySide6 6.12.0 / Shiboken 6.12.0
+The Qt Company and the respective upstream contributors. The distributed
+Qt/PySide6/Shiboken binaries are the official 6.12.0 wheel components; their
+RECORD hashes and the supplied source archives identify the corresponding
+upstream release. The selected open-source route is LGPLv3 (Qt translations
+use the GPLv3/commercial route). LGPL-3.0-only, GPL-3.0-only, GPL-2.0-only,
+Qt-GPL-exception-1.0 and the other SPDX texts are under
+licenses/upstream-catalogue/<module>/LICENSES/. Source copyright headers are
+under licenses/upstream-headers/. The application applies no patches to these
+libraries.
+Corresponding source: the companion archive
+DevEnvDoctor-v0.2.0-third-party-sources.zip contains the official Qt 6.12.0
+module sources (qtbase, qtdeclarative, qtimageformats, qtsvg, qttools,
+qttranslations) and PySide6/Shiboken6 6.12.0 sources, including build,
+configure and packaging scripts. Public releases must keep that source
+archive available with the binary.
+Replacement: Qt/PySide6/Shiboken files are separate DLL/PYD files. The
+application does not lock or hash-check them. SOURCE_CODE.txt documents how to
+build a compatible modified library from the corresponding source and replace
+the matching file. Do not restrict modification or reverse engineering needed
+to debug such modifications.
+Third-party parts embedded in Qt are identified by the upstream
+qt_attribution.json files and their license texts under licenses/upstream-catalogue/.
+
+Software OpenGL: Mesa 11.2.2 / LLVM 3.6.2
+_internal/PySide6/opengl32sw.dll is the unmodified Qt/PySide6 software
+renderer build. Mesa core is MIT (see mesa-11.2.2/docs/license.html); the
+legacy Mesa docs/COPYING is retained for upstream completeness. LLVM 3.6.2 is
+licensed under the historical University of Illinois/NCSA text, not the modern
+LLVM Apache-style license. All upstream license/notice files from both source
+archives are under licenses/upstream-catalogue/, and both full source archives
+are in the companion source archive. The exact static link map of the renderer
+is not asserted; the permissive MIT/NCSA notice and source materials are
+supplied for the distributed component.
+
+CPython 3.13.9, standard extensions, OpenSSL 3.0.18, libffi
+licenses/CPython/LICENSE.txt preserves the official PSF/historical and embedded
+component texts, including OpenSSL, libffi, expat, Unicode and other notices.
+The 22 actual native files matched the official Python 3.13.9 Windows embeddable
+package byte-for-byte; its original aggregate LICENSE.txt also matches.
+Official SPDX and binary-correspondence evidence is under
+licenses/CPython/OFFICIAL-*.json. No additional Microsoft Runtime DLLs are
+bundled; Windows and the documented Microsoft x64 v14 Redistributable remain
+prerequisites where needed.
+The v0.2.0 payload additionally includes OpenSSL 3.0.18 runtime DLLs named
+libcrypto-3-x64.dll and libssl-3-x64.dll. They are covered by the CPython
+aggregate OpenSSL notice in licenses/CPython/LICENSE.txt and the OpenSSL rows
+in LICENSE_MANIFEST.csv; the official source archive remains the CPython
+3.13.9/OpenSSL source delivery. No new versioned third-party component was
+introduced.
+
+Pydantic 2.13.5 / Pydantic Core 2.46.5
+Root MIT texts are under licenses/python. The retained native Core extension
+and upstream SBOM/RECORD correspondence use the verified wheel evidence. All
+103 source archives named by the all-targets SBOM remain SHA-256 verified and
+their notices are under licenses/pydantic-core-crates. All-targets is a
+conservative notice scope, not a claim that every target is linked into the
+Windows extension. Individual MIT, Apache, Unicode, Zlib and other applicable
+texts remain separate.
+
+Other retained embedded Python dependencies
+annotated-types 0.8.0 (MIT), typing-inspection 0.4.4 (MIT) and typing_extensions
+4.16.0 (PSF): original texts under licenses/python.
+
+The two EXEs contain no setuptools, _distutils_hack, pkg_resources or standalone
+packaging runtime. Unused setuptools/vendor notices are not distributed in this
+trimmed package; no installed dependency was silently removed or upgraded.
+
+PyInstaller 6.22.3
+Bootloader exception and applicable runtime licensing are in
+licenses/PyInstaller/COPYING.txt. Copyright headers of the four actual runtime
+hooks are in RUNTIME-COPYRIGHTS.txt. Application MIT is not converted into GPL
+by the bootloader; third-party dependency obligations apply individually.
+
+Indexes
+licenses/FILE-COMPONENT-MAP.json maps the 169 runtime payload files.
+LICENSE_MANIFEST.csv maps every package file. licenses/LICENSE-INVENTORY.json
+records selected license origins; licenses/NOTICE-FILE-INDEX.json indexes the
+retained license materials; EMBEDDED_COMPONENTS.csv records embedded packages.
+The broader upstream catalogue contains alternatives and potentially unshipped
+parts; it is a source index, not a proven static link map.

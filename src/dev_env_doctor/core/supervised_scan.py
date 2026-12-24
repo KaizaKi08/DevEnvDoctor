@@ -22,7 +22,7 @@ from dev_env_doctor.core.scan_coordinator import (
     ScanCoordinator,
 )
 from dev_env_doctor.core.scan_ipc import IpcTimeoutError
-from dev_env_doctor.core.scan_protocol import validate_path_snapshot
+from dev_env_doctor.core.scan_protocol import validate_path_snapshot, validate_project_root
 from dev_env_doctor.reports.json_report import JSON_SCHEMA_VERSION
 
 _REPORT_FIELDS = frozenset({"schema_version", "metadata", "diagnostics"})
@@ -170,6 +170,7 @@ def run_supervised_scan(
     coordinator_factory: Callable[[str, ScanDeadline], ScanCoordinator] = ScanCoordinator,
     diagnostic_observer: Callable[[DiagnosticEvent], None] | None = None,
     cancellation: ScanCancellation | None = None,
+    project_root: str | None = None,
 ) -> ScanReport:
     """Run one scan through the coordinator and return only formal success."""
     try:
@@ -230,7 +231,13 @@ def run_supervised_scan(
             raise SupervisedScanError(_decision_error_code(decision))
 
         try:
-            decision = coordinator.send_start(path_snapshot=path_snapshot)
+            if project_root is None:
+                decision = coordinator.send_start(path_snapshot=path_snapshot)
+            else:
+                project_root = validate_project_root(project_root)
+                decision = coordinator.send_start(
+                    path_snapshot=path_snapshot, project_root=project_root
+                )
         finally:
             path_snapshot = None
         if not decision.facts.start_authorized:

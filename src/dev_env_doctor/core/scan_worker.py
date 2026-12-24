@@ -106,12 +106,20 @@ class WorkerSession:
             raise
         self._state = WorkerState.READY
 
-    def send_start(self, deadline: float, *, path_snapshot: str | None = None) -> None:
+    def send_start(
+        self,
+        deadline: float,
+        *,
+        path_snapshot: str | None = None,
+        project_root: str | None = None,
+    ) -> None:
         if self._state is not WorkerState.READY:
             raise ValueError("READY must be accepted before START.")
         payload: dict[str, object] = {"deadline": deadline}
         if path_snapshot is not None:
             payload["diagnostic_input"] = {"kind": PATH_SNAPSHOT_KIND, "value": path_snapshot}
+        if project_root is not None:
+            payload["project_root"] = project_root
         frame = None
         try:
             frame = encode_message(

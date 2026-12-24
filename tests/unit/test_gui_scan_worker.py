@@ -130,6 +130,15 @@ def test_worker_forwards_safe_diagnostic_events_in_order(monkeypatch):
     assert worker.diagnostic_events == events
 
 
+def test_worker_forwards_selected_project_root(monkeypatch):
+    service = Mock(return_value=ScanReport())
+    monkeypatch.setattr(scan_worker_module.supervised_scan, "run_supervised_scan", service)
+    worker = ScanWorker(project_root=r"D:\Projects\Demo")
+    worker.run()
+    service.assert_called_once()
+    assert service.call_args.kwargs["project_root"] == r"D:\Projects\Demo"
+
+
 def test_worker_observer_failure_does_not_change_scan_result(monkeypatch):
     report = ScanReport()
 

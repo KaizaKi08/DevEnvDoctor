@@ -516,7 +516,9 @@ class ScanCoordinator:
         self._state = CoordinatorState.READY if decision.facts.ready else CoordinatorState.FAILED
         return decision
 
-    def send_start(self, *, path_snapshot: str | None = None) -> SupervisorDecision:
+    def send_start(
+        self, *, path_snapshot: str | None = None, project_root: str | None = None
+    ) -> SupervisorDecision:
         worker = self._owned.worker
         observed = self._owned.observed_transport
         if worker is None or observed is None:
@@ -529,7 +531,11 @@ class ScanCoordinator:
             self._cancel_requested()
             if self._require_path_snapshot != (path_snapshot is not None):
                 raise ProtocolError()
-            worker.send_start(self._supervisor.deadline.expires_at, path_snapshot=path_snapshot)
+            worker.send_start(
+                self._supervisor.deadline.expires_at,
+                path_snapshot=path_snapshot,
+                project_root=project_root,
+            )
             decision = self._supervisor.observe_message(
                 self._session_id, observed.take_sent(), sender="parent"
             )

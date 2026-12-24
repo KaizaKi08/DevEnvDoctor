@@ -23,3 +23,15 @@ python -m ruff format --check .
 ```
 
 Tests should use simulated commands and temporary fixtures, never real credentials or system modifications. Commands in this document are instructions, not evidence that they have been run.
+
+## Screenshots
+
+The README screenshots are produced from the real `MainWindow` and a synthetic demo report:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pillow
+$env:QT_QPA_PLATFORM = "windows"
+.\.venv\Scripts\python.exe build_support\make_demo_screenshots.py
+```
+
+The demo files are written under `D:\DevEnvDoctorDemo`; they are not real user configuration. See `docs/screenshots/README.md`.
