@@ -29,6 +29,12 @@
 | 远程 MCP URL 配置是否正确 | 只做静态 URL 语法检查，不访问网络，也不声称连通性 |
 | 不想被一堆版本信息淹没 | 优先展示问题，支持按类别与状态筛选，详情给出证据和修复步骤 |
 
+## 与相关诊断工具的差异
+
+Claude Code 的 `/doctor` 和 `/mcp`、Codex 的 `codex mcp list` 和 `/mcp`、MCP Inspector、MCP-Scan、mcp-lint、mcp-config-guard 各自解决了部分问题：实时会话/Server 检查、提供商设置、协议调试、安全扫描或 schema lint。DevEnv Doctor 的定位是 **离线、跨客户端、面向 Windows 桌面**：静态检查 Codex/Claude MCP 配置及其依赖的 Python/Node/npm/npx/Git/uv 环境，给出确定性的修复指导，不启动 Server、不执行配置命令、不联网、不读取凭据值。
+
+简要的来源链接对比见 [docs/positioning.md](docs/positioning.md)。
+
 ## 支持的工具与诊断范围
 
 | 类别 | 工具 / 配置 | 检查内容 |

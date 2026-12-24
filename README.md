@@ -29,6 +29,12 @@ Screenshots and the GIF use a synthetic demo configuration. No real user path, a
 | A remote MCP URL fails | Static URL syntax checks only — no network request is made and connectivity is not claimed |
 | “Is my setup broken?” without a wall of version numbers | Issue-oriented summary, filters, and a detail pane with evidence and repair steps |
 
+## How it differs from related diagnostics
+
+Claude Code's `/doctor` and `/mcp`, Codex's `codex mcp list` and `/mcp`, MCP Inspector, MCP-Scan, mcp-lint and mcp-config-guard each solve part of the problem: live session/server inspection, provider setup, protocol debugging, security scanning, or schema linting. DevEnv Doctor's niche is the **offline, cross-client Windows desktop** view: static Codex/Claude MCP checks plus the Python/Node/npm/npx/Git/uv environment they depend on, with deterministic repair guidance and no server launch, command execution, network call, or credential-value read.
+
+A short, source-linked comparison is in [docs/positioning.md](docs/positioning.md).
+
 ## Supported tools and diagnostic scope
 
 | Category | Tools / configuration | What is checked |
