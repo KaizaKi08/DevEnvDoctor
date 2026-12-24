@@ -6,8 +6,10 @@ Date: 2026-12-24 (Asia/Shanghai)
 - Branch: `feature/v0.2.0-ai-coding-doctor`
 - Baseline: `fe1f194fdec7248b62ce461566bda07486ce7b4a` (v0.1.1 tag peeled commit)
 - Implementation commit: `e3181bde962d678a4e1eff9f99d6d88ccfa5163f`
-- Documentation/compliance follow-ups are on the same feature branch; this file records the pre-publication validation.
+- Release tag commit: `cf19a43fe7e9a85ee3870acc0a3d585bf0695e08` (annotated tag `v0.2.0`, tag object `727f959e42169decf6034f80bf4771fe68157198`)
+- Main has post-release documentation verification commits after the tag; the release assets and tag are immutable.
 - Release staging: `D:\Projects\DevEnvDoctor-v0.2.0-release-20261224`
+- Release: https://github.com/KaizaKi08/DevEnvDoctor/releases/tag/v0.2.0
 - Package: `DevEnvDoctor-v0.2.0-windows-x64.zip`
   - SHA-256: `c3ed9353c983f45a531688ec86171a4105bd27929726ba39ecb23f8fb646bd69`
   - Size: 54,843,996 bytes
@@ -27,8 +29,24 @@ SECURITY_REGRESSION=PASS
 PRIVACY_VALIDATION=PASS
 LICENSE_COMPLIANCE=PASS
 PACKAGE_INTEGRITY=PASS
+GITHUB_RELEASE=PASS
 RELEASE_TYPE=PRERELEASE
+REMOTE_SHA256=PASS
+RELEASE_URL=https://github.com/KaizaKi08/DevEnvDoctor/releases/tag/v0.2.0
+GITHUB_TOPICS=PASS
+PROJECT_STATUS=COMPLETED
+REMAINING_BLOCKERS=True standard-user and clean Windows guest validation remain NOT_VERIFIED; this is a GitHub Pre-release, not the Latest stable release; MCP diagnostics are static only; diagnostic rule text is mainly English; no automatic system repair; A+C TOCTOU residual risk remains accepted.
 ```
+
+## GitHub publication verification
+
+- Tag `v0.2.0` points to release commit `cf19a43fe7e9a85ee3870acc0a3d585bf0695e08`; the release is public and marked `prerelease=true` / `draft=false`.
+- The Latest release remains `v0.1.1`; v0.2.0 is not the Latest stable release.
+- Remote assets were downloaded and SHA-256 verified against the local release:
+  - `DevEnvDoctor-v0.2.0-windows-x64.zip`: `c3ed9353c983f45a531688ec86171a4105bd27929726ba39ecb23f8fb646bd69`
+  - `DevEnvDoctor-v0.2.0-third-party-sources.zip`: `d212f6afe35e3371c8ae83b29301baefdaf02c39c290bf43acb0f8dcce92c509`
+  - `SHA256SUMS.txt`: `de8db522aa3a9e1ed8db857ad95db9e7355f35404cba360556d12554c6f53c8c`
+- Repository description and topics were updated. The GitHub README contains the public-beta disclosure and the v0.2.0 release link.
 
 ## Validation performed
 
