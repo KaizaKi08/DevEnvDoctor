@@ -15,7 +15,7 @@
 - `DevEnvDoctor-v0.2.0-third-party-sources.zip` — companion corresponding-source materials; it retains the v0.1.1 source payload for the unchanged runtime components and adds the official OpenSSL 3.0.18 source for the OpenSSL runtime DLLs.
 - `SHA256SUMS.txt` — SHA-256 hashes for release assets.
 
-Runtime dependencies are unchanged from v0.1.1. The package still requires the official Microsoft Visual C++ v14 Redistributable (x64) on a clean Windows installation. Windows 11 x64 is the validated platform; Windows 10 is not declared supported.
+Runtime dependencies are unchanged from v0.1.1. The package still requires the official Microsoft Visual C++ v14 Redistributable (x64) on a clean Windows installation. Windows 11 x64 is the supported platform; v0.2.0 clean Windows guest validation is not complete; Windows 10 is not declared supported.
 
 ## Validation status
 

@@ -16,7 +16,7 @@ Date: 2026-12-24 (Asia/Shanghai)
   - SHA-256: `d212f6afe35e3371c8ae83b29301baefdaf02c39c290bf43acb0f8dcce92c509`
   - Size: 173,966,706 bytes
 - Release notes: `RELEASE-NOTES.md`
-  - SHA-256: `e42d3cda3e3f22d4a8dd083c12d93c57244e204f698e273c69ba1ce492f6e9de`
+  - SHA-256: `708bd530073a777cf512a9c4c9197acc653b3c228a8388cbfae36ca295b3ba6e`
 - Release type: GitHub Pre-release (public beta), not the Latest stable release.
 
 ```text
